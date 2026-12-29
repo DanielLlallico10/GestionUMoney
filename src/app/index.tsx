@@ -226,6 +226,7 @@ export default function HomeScreen() {
 
   const [concepto, setConcepto] = useState("");
   const [monto, setMonto] = useState("");
+  const [depositoEnCurso, setDepositoEnCurso] = useState(false);
 
   const [categoriaSeleccionada, setCategoriaSeleccionada] =
     useState("Antojitos");
@@ -235,6 +236,18 @@ export default function HomeScreen() {
   const [fechaSeleccionada, setFechaSeleccionada] = useState<Date | null>(null);
   const [mostrarCalendario, setMostrarCalendario] = useState(false);
   const [filtrandoPorFecha, setFiltrandoPorFecha] = useState(false);
+  const [modalFiltrosVisible, setModalFiltrosVisible] = useState(false);
+  const [filtroTexto, setFiltroTexto] = useState("");
+  const [filtroTipo, setFiltroTipo] = useState<
+    "todos" | "ingreso" | "gasto"
+  >("todos");
+  const [mostrarInfoFiltros, setMostrarInfoFiltros] = useState(true);
+  const [filtroCategorias, setFiltroCategorias] = useState<string[]>([]);
+  const [filtroFechaPreset, setFiltroFechaPreset] = useState<
+    "todo" | "hoy" | "semana" | "mes"
+  >("todo");
+  const [filtroMontoMin, setFiltroMontoMin] = useState("");
+  const [filtroMontoMax, setFiltroMontoMax] = useState("");
 
   // Navegación inferior entre Home, Resumen y Ahorros
   const [tabActiva, setTabActiva] = useState(0);
@@ -286,6 +299,23 @@ export default function HomeScreen() {
     useState(false);
 
   const tema = TEMAS[temaActual];
+  const opcionesTipoFiltro: {
+    valor: "todos" | "ingreso" | "gasto";
+    texto: string;
+  }[] = [
+    { valor: "todos", texto: "Todos" },
+    { valor: "ingreso", texto: "Ingresos" },
+    { valor: "gasto", texto: "Gastos" },
+  ];
+  const opcionesFechaFiltro: {
+    valor: "todo" | "hoy" | "semana" | "mes";
+    texto: string;
+  }[] = [
+    { valor: "todo", texto: "Todo" },
+    { valor: "hoy", texto: "Hoy" },
+    { valor: "semana", texto: "7 días" },
+    { valor: "mes", texto: "Este mes" },
+  ];
 
   const categoriasDisponibles = [
     { nombre: "Antojitos", emoji: "🍫" },
@@ -594,8 +624,8 @@ export default function HomeScreen() {
           (transaccion) =>
             Number(transaccion.billetera_id) === billeteraActivaId,
         );
-  const ahorrosList = transaccionesBilleteraActiva.filter(
-    (t) => t.categoria && t.categoria.startsWith("🐷"),
+  const ahorrosList = transacciones.filter(
+    (t) => t.categoria === "🐷 Ahorro",
   );
   const transaccionesInicio = transaccionesBilleteraActiva.filter(
     (t) =>
@@ -737,6 +767,7 @@ export default function HomeScreen() {
 
   // Función para depositar dinero al chanchito de ahorro, con validaciones y llamada a función SQL en Supabase
   const depositarAlChanchito = async () => {
+    if (depositoEnCurso) return;
     if (!validarFinalidadMeta()) return;
 
     if (!monto) {
@@ -766,37 +797,46 @@ export default function HomeScreen() {
       return;
     }
 
-    const { data, error } = await supabase.rpc("depositar_al_chanchito", {
-      p_monto: montoNum,
-      p_meta: metaAhorro,
-      p_finalidad: tituloMetaActivo.trim(),
-      p_billetera_id: billeteraDepositoId,
-      p_comentario: comentarioMetaAhorro || null,
-    });
+    setDepositoEnCurso(true);
+    try {
+      const { data, error } = await supabase.rpc("depositar_al_chanchito", {
+        p_monto: montoNum,
+        p_meta: metaAhorro,
+        p_finalidad: tituloMetaActivo.trim(),
+        p_billetera_id: billeteraDepositoId,
+        p_comentario: comentarioMetaAhorro || null,
+      });
 
-    if (error) {
-      Alert.alert(
-        "No se pudo completar el depósito",
-        `Verifica que hayas creado la tabla ahorros_main y la función SQL depositar_al_chanchito.\n\n${error.message}`,
-      );
-      return;
-    }
+      if (error) {
+        Alert.alert(
+          "No se pudo completar el depósito",
+          `Verifica que hayas creado la tabla ahorros_main y la función SQL depositar_al_chanchito.\n\n${error.message}`,
+        );
+        return;
+      }
 
-    setMonto("");
-    setModalMasVisible(false);
-    setTabActiva(2);
-    await obtenerTransacciones();
+      setMonto("");
+      setModalMasVisible(false);
+      setTabActiva(2);
 
-    if (data?.completada) {
-      const sobrante = Number(data.sobrante || 0);
-      Alert.alert(
-        "🎉 ¡LOGRASTE TU META!",
-        `Se aplicaron S/ ${formatearMonto(Number(data.aplicado || 0))} a tu meta.${sobrante > 0 ? `\n\nSolo se tomó lo necesario para completar la meta. Los S/ ${formatearMonto(sobrante)} adicionales no fueron descontados.` : ""}\n\n¡Tu chanchito está listo para comenzar de nuevo!`,
-      );
-      setFinalidadAhorro("");
-      setComentarioMetaAhorro("");
-      setNuevoComentarioMetaInput("");
-      await obtenerAhorrosMain();
+      if (data?.completada) {
+        setFinalidadAhorro("");
+        setComentarioMetaAhorro("");
+        setNuevaFinalidadInput("");
+        setNuevoComentarioMetaInput("");
+      }
+
+      await Promise.all([obtenerTransacciones(), obtenerAhorrosMain()]);
+
+      if (data?.completada) {
+        const sobrante = Number(data.sobrante || 0);
+        Alert.alert(
+          "🎉 ¡LOGRASTE TU META!",
+          `Se aplicaron S/ ${formatearMonto(Number(data.aplicado || 0))} a tu meta.${sobrante > 0 ? `\n\nSolo se tomó lo necesario para completar la meta. Los S/ ${formatearMonto(sobrante)} adicionales no fueron descontados.` : ""}\n\n¡Tu chanchito está listo para comenzar de nuevo!`,
+        );
+      }
+    } finally {
+      setDepositoEnCurso(false);
     }
   };
 
@@ -975,7 +1015,105 @@ export default function HomeScreen() {
         })
       : transaccionesInicio;
 
-  const transaccionesConSeccion = transaccionesFiltradas.map((i) => ({
+  const cantidadFiltrosActivos = [
+    filtroTexto.trim() !== "",
+    filtroTipo !== "todos",
+    !mostrarInfoFiltros,
+    filtroCategorias.length > 0,
+    filtroFechaPreset !== "todo",
+    filtroMontoMin.trim() !== "" || filtroMontoMax.trim() !== "",
+  ].filter(Boolean).length;
+  const categoriasFiltroDisponibles = Array.from(
+    new Set(
+      transaccionesInicio
+        .map((item) => item.categoria)
+        .filter(
+          (categoria): categoria is string =>
+            typeof categoria === "string" && categoria.trim() !== "",
+        ),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
+
+  const limpiarFiltros = () => {
+    setFiltroTexto("");
+    setFiltroTipo("todos");
+    setMostrarInfoFiltros(true);
+    setFiltroCategorias([]);
+    setFiltroFechaPreset("todo");
+    setFiltroMontoMin("");
+    setFiltroMontoMax("");
+    setFechaSeleccionada(null);
+    setFiltrandoPorFecha(false);
+    setMostrarCalendario(false);
+  };
+
+  const montoMinimo =
+    filtroMontoMin.trim() && Number.isFinite(Number(filtroMontoMin))
+      ? Number(filtroMontoMin)
+      : null;
+  const montoMaximo =
+    filtroMontoMax.trim() && Number.isFinite(Number(filtroMontoMax))
+      ? Number(filtroMontoMax)
+      : null;
+  const ahora = new Date();
+  const transaccionesFiltradasAvanzadas = transaccionesFiltradas.filter(
+    (item) => {
+      const textoFiltro = filtroTexto.trim().toLowerCase();
+      const coincideTexto =
+        !textoFiltro ||
+        String(item.concepto || "")
+          .toLowerCase()
+          .includes(textoFiltro) ||
+        String(item.categoria || "")
+          .toLowerCase()
+          .includes(textoFiltro);
+      const coincideTipo =
+        filtroTipo === "todos" || item.tipo === filtroTipo;
+      const coincideInfo =
+        item.tipo !== "info" ||
+        (billeteraActivaId === null && mostrarInfoFiltros);
+      const coincideCategoria =
+        filtroCategorias.length === 0 ||
+        filtroCategorias.includes(item.categoria);
+      const fechaItem = new Date(item.created_at || item.fecha);
+      let coincideFecha = true;
+
+      if (filtroFechaPreset === "hoy") {
+        coincideFecha =
+          !Number.isNaN(fechaItem.getTime()) &&
+          fechaItem.getDate() === ahora.getDate() &&
+          fechaItem.getMonth() === ahora.getMonth() &&
+          fechaItem.getFullYear() === ahora.getFullYear();
+      } else if (filtroFechaPreset === "semana") {
+        const haceSieteDias = ahora.getTime() - 7 * 24 * 60 * 60 * 1000;
+        coincideFecha =
+          !Number.isNaN(fechaItem.getTime()) &&
+          fechaItem.getTime() >= haceSieteDias &&
+          fechaItem.getTime() <= ahora.getTime();
+      } else if (filtroFechaPreset === "mes") {
+        coincideFecha =
+          !Number.isNaN(fechaItem.getTime()) &&
+          fechaItem.getMonth() === ahora.getMonth() &&
+          fechaItem.getFullYear() === ahora.getFullYear();
+      }
+
+      const monto = Number(item.monto);
+      const coincideMonto =
+        (montoMinimo === null || monto >= montoMinimo) &&
+        (montoMaximo === null || monto <= montoMaximo);
+
+      return (
+        coincideTexto &&
+        coincideTipo &&
+        coincideInfo &&
+        coincideCategoria &&
+        coincideFecha &&
+        coincideMonto
+      );
+    },
+  );
+
+  const transaccionesConSeccion = transaccionesFiltradasAvanzadas.map((i) => ({
     ...i,
     seccionFecha: obtenerEtiquetaFecha(i.created_at),
   }));
@@ -1114,7 +1252,7 @@ export default function HomeScreen() {
                       },
                     ]}
                     onPress={() => setBilleteraActivaId(billeteraId)}
-                    delayLongPress={3000}
+                    delayLongPress={1500}
                     onLongPress={() => abrirOpcionesBilletera(billetera)}
                   >
                     <Text style={styles.billeteraChipText}>
@@ -1146,11 +1284,29 @@ export default function HomeScreen() {
             </ScrollView>
             <View style={styles.listContainer}>
               <View style={styles.listHeaderRow}>
-                <Text style={styles.sectionTitle}>
-                  {filtrandoPorFecha && fechaSeleccionada
-                    ? `Registros de ${obtenerEtiquetaFecha(fechaSeleccionada)}`
-                    : "Historial Reciente"}
-                </Text>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.sectionTitle}>
+                    {filtrandoPorFecha && fechaSeleccionada
+                      ? `Registros de ${obtenerEtiquetaFecha(fechaSeleccionada)}`
+                      : "Historial Reciente"}
+                  </Text>
+                  {cantidadFiltrosActivos > 0 && (
+                    <TouchableOpacity
+                      onPress={limpiarFiltros}
+                      style={{ alignSelf: "flex-start", marginTop: 4 }}
+                    >
+                      <Text
+                        style={{
+                          color: tema.primario,
+                          fontSize: 12,
+                          fontWeight: "600",
+                        }}
+                      >
+                        Limpiar filtros
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
 
                 <View style={styles.calendarButtonsRow}>
                   <TouchableOpacity
@@ -1160,7 +1316,7 @@ export default function HomeScreen() {
                     ]}
                     onPress={() => setMostrarCalendario(true)}
                   >
-                    <Text style={styles.calendarButtonText}>📅 Buscar</Text>
+                    <Text style={styles.calendarButtonText}>📅 Fecha</Text>
                   </TouchableOpacity>
                   {filtrandoPorFecha && (
                     <TouchableOpacity
@@ -1170,6 +1326,20 @@ export default function HomeScreen() {
                       <Text style={styles.clearFilterText}>Ver Todo</Text>
                     </TouchableOpacity>
                   )}
+                  <TouchableOpacity
+                    style={[
+                      styles.calendarButton,
+                      { backgroundColor: tema.fondoHeader, marginLeft: 6 },
+                    ]}
+                    onPress={() => setModalFiltrosVisible(true)}
+                  >
+                    <Text style={styles.calendarButtonText}>
+                      🔎 Buscar
+                      {cantidadFiltrosActivos > 0
+                        ? ` (${cantidadFiltrosActivos})`
+                        : ""}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -1192,16 +1362,39 @@ export default function HomeScreen() {
                 <View
                   style={[
                     styles.emptyContainerCard,
-                    { backgroundColor: tema.cardBg },
+                    {
+                      backgroundColor: tema.cardBg,
+                      flexDirection: "column",
+                      alignItems: "stretch",
+                      gap: 12,
+                    },
                   ]}
                 >
                   <Text style={styles.emptyText}>
-                    No hubo registros ese día
+                    {transaccionesBilleteraActiva.length > 0 &&
+                    (cantidadFiltrosActivos > 0 || filtrandoPorFecha)
+                      ? "No se encontraron movimientos con estos filtros"
+                      : "No hubo registros ese día"}
                   </Text>
-                  <Image
-                    source={require("./Assets/ImgDecorative-Registros.png")}
-                    style={styles.emptyImageSmall}
-                  />
+                  {transaccionesBilleteraActiva.length > 0 &&
+                  (cantidadFiltrosActivos > 0 || filtrandoPorFecha) ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.cerrarGloboBtn,
+                        { backgroundColor: tema.inputBg, marginTop: 0 },
+                      ]}
+                      onPress={limpiarFiltros}
+                    >
+                      <Text style={styles.cerrarGloboText}>
+                        Limpiar filtros
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Image
+                      source={require("./Assets/ImgDecorative-Registros.png")}
+                      style={styles.emptyImageSmall}
+                    />
+                  )}
                 </View>
               ) : (
                 transaccionesConSeccion.map((item, index) => {
@@ -1436,6 +1629,11 @@ export default function HomeScreen() {
             ) : (
               ahorrosConSeccion.map((item, index) => {
                 const montoFormateado = formatearMonto(item.monto || 0);
+                const billeteraOrigen = billeteras.find(
+                  (billetera) =>
+                    item.billetera_id != null &&
+                    Number(billetera.id) === Number(item.billetera_id),
+                );
                 const mostrarEncabezado =
                   index === 0 ||
                   ahorrosConSeccion[index - 1].seccionFecha !==
@@ -1478,6 +1676,18 @@ export default function HomeScreen() {
                           <Text style={styles.itemCategoria}>
                             Ahorro registrado
                           </Text>
+                          {billeteraOrigen && (
+                            <Text
+                              style={{
+                                color: "#94a3b8",
+                                fontSize: 11,
+                                marginTop: 2,
+                              }}
+                            >
+                              Extraído de: {billeteraOrigen.emoji || "👛"}{" "}
+                              {billeteraOrigen.nombre}
+                            </Text>
+                          )}
                           <Text style={{ color: "#64748b", fontSize: 11 }}>
                             {formatearHora(item.created_at || item.fecha)}
                           </Text>
@@ -1687,11 +1897,18 @@ export default function HomeScreen() {
                   onChangeText={setMonto}
                 />
                 <TouchableOpacity
-                  style={[styles.buttonFull, { backgroundColor: "#22c55e" }]}
+                  style={[
+                    styles.buttonFull,
+                    {
+                      backgroundColor: "#22c55e",
+                      opacity: depositoEnCurso ? 0.6 : 1,
+                    },
+                  ]}
                   onPress={depositarAlChanchito}
+                  disabled={depositoEnCurso}
                 >
                   <Text style={styles.buttonTextLight}>
-                    Guardar en Chanchito
+                    {depositoEnCurso ? "Guardando..." : "Guardar en Chanchito"}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -2260,6 +2477,251 @@ export default function HomeScreen() {
             >
               <Text style={styles.cerrarGloboText}>Cancelar</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        transparent={true}
+        visible={modalFiltrosVisible}
+        onRequestClose={() => setModalFiltrosVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalContentVertical,
+              {
+                backgroundColor: tema.cardBg,
+                width: "92%",
+                maxHeight: "88%",
+                alignItems: "stretch",
+              },
+            ]}
+          >
+            <Text style={styles.modalTitle}>Filtros de movimientos</Text>
+            <ScrollView
+              style={{ width: "100%", flexShrink: 1 }}
+              contentContainerStyle={{ paddingBottom: 8 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: tema.inputBg,
+                    borderColor: tema.bordeColor,
+                    width: "100%",
+                  },
+                ]}
+                placeholder="Buscar concepto o categoría"
+                placeholderTextColor="#94a3b8"
+                value={filtroTexto}
+                onChangeText={setFiltroTexto}
+                autoCapitalize="none"
+              />
+
+              <Text style={styles.labelCategoria}>Tipo</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                {opcionesTipoFiltro.map((opcion) => {
+                  const activo = filtroTipo === opcion.valor;
+                  return (
+                    <TouchableOpacity
+                      key={opcion.valor}
+                      style={{
+                        backgroundColor: activo ? tema.primario : tema.inputBg,
+                        borderColor: activo ? tema.primario : tema.bordeColor,
+                        borderWidth: 1,
+                        borderRadius: 20,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        marginRight: 8,
+                        marginBottom: 8,
+                      }}
+                      onPress={() => setFiltroTipo(opcion.valor)}
+                    >
+                      <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+                        {opcion.texto}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <TouchableOpacity
+                style={{
+                  backgroundColor: tema.inputBg,
+                  borderColor: tema.bordeColor,
+                  borderWidth: 1,
+                  borderRadius: 10,
+                  padding: 12,
+                  marginVertical: 8,
+                }}
+                onPress={() => setMostrarInfoFiltros((actual) => !actual)}
+              >
+                <Text style={{ color: "#f8fafc" }}>
+                  {mostrarInfoFiltros ? "☑" : "☐"} Mostrar tarjetas informativas
+                  (Metas logradas)
+                </Text>
+              </TouchableOpacity>
+
+              <Text style={styles.labelCategoria}>Fecha</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                {opcionesFechaFiltro.map((opcion) => {
+                  const activo = filtroFechaPreset === opcion.valor;
+                  return (
+                    <TouchableOpacity
+                      key={opcion.valor}
+                      style={{
+                        backgroundColor: activo ? tema.primario : tema.inputBg,
+                        borderColor: activo ? tema.primario : tema.bordeColor,
+                        borderWidth: 1,
+                        borderRadius: 20,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        marginRight: 8,
+                        marginBottom: 8,
+                      }}
+                      onPress={() => setFiltroFechaPreset(opcion.valor)}
+                    >
+                      <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+                        {opcion.texto}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.labelCategoria}>Categorías</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                {categoriasFiltroDisponibles.length > 0 ? (
+                  categoriasFiltroDisponibles.map((categoria) => {
+                    const activa = filtroCategorias.includes(categoria);
+                    return (
+                      <TouchableOpacity
+                        key={categoria}
+                        style={{
+                          backgroundColor: activa
+                            ? tema.primario
+                            : tema.inputBg,
+                          borderColor: activa
+                            ? tema.primario
+                            : tema.bordeColor,
+                          borderWidth: 1,
+                          borderRadius: 20,
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          marginRight: 8,
+                          marginBottom: 8,
+                        }}
+                        onPress={() =>
+                          setFiltroCategorias((actuales) =>
+                            activa
+                              ? actuales.filter((item) => item !== categoria)
+                              : [...actuales, categoria],
+                          )
+                        }
+                      >
+                        <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+                          {categoria}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })
+                ) : (
+                  <Text style={{ color: "#94a3b8", marginBottom: 10 }}>
+                    No hay categorías disponibles.
+                  </Text>
+                )}
+              </View>
+
+              <Text style={styles.labelCategoria}>Rango de monto</Text>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: tema.inputBg,
+                      borderColor: tema.bordeColor,
+                      width: "48%",
+                    },
+                  ]}
+                  placeholder="Mín. (S/)"
+                  placeholderTextColor="#94a3b8"
+                  value={filtroMontoMin}
+                  onChangeText={setFiltroMontoMin}
+                  keyboardType="decimal-pad"
+                />
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: tema.inputBg,
+                      borderColor: tema.bordeColor,
+                      width: "48%",
+                    },
+                  ]}
+                  placeholder="Máx. (S/)"
+                  placeholderTextColor="#94a3b8"
+                  value={filtroMontoMax}
+                  onChangeText={setFiltroMontoMax}
+                  keyboardType="decimal-pad"
+                />
+              </View>
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[
+                styles.buttonFull,
+                { backgroundColor: tema.primario, width: "100%" },
+              ]}
+              onPress={() => setModalFiltrosVisible(false)}
+            >
+              <Text style={styles.buttonTextLight}>Aplicar</Text>
+            </TouchableOpacity>
+            <View
+              style={{
+                width: "100%",
+                flexDirection: "row",
+                alignItems: "center",
+                marginTop: 10,
+              }}
+            >
+              <TouchableOpacity
+                style={[
+                  styles.cerrarGloboBtn,
+                  {
+                    flex: 1,
+                    width: "auto",
+                    marginTop: 0,
+                    marginRight: 6,
+                    backgroundColor: tema.inputBg,
+                  },
+                ]}
+                onPress={limpiarFiltros}
+              >
+                <Text style={styles.cerrarGloboText}>Limpiar todo</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.cerrarGloboBtn,
+                  {
+                    flex: 1,
+                    width: "auto",
+                    marginTop: 0,
+                    marginLeft: 6,
+                  },
+                ]}
+                onPress={() => setModalFiltrosVisible(false)}
+              >
+                <Text style={styles.cerrarGloboText}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
