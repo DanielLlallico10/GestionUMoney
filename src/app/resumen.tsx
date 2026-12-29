@@ -20,11 +20,13 @@ interface Transaccion {
   categoria?: string | null;
   fecha?: string | null;
   created_at?: string | null;
+  billetera_id?: number | null;
 }
 
 interface TemaResumen {
   fondoApp: string;
   cardBg: string;
+  inputBg: string;
   bordeColor: string;
   primario: string;
 }
@@ -32,6 +34,7 @@ interface TemaResumen {
 interface PropsResumen {
   transacciones: Transaccion[];
   tema: TemaResumen;
+  billeteras?: any[];
 }
 
 const COLORES_CATEGORIAS = [
@@ -105,7 +108,11 @@ const obtenerEtiquetaFecha = (fecha: string | Date) => {
   return `${mes} ${dia}`;
 };
 
-export default function ResumenStats({ transacciones, tema }: PropsResumen) {
+export default function ResumenStats({
+  transacciones,
+  tema,
+  billeteras = [],
+}: PropsResumen) {
   const { width: anchoPantalla } = useWindowDimensions();
   const hoyDate = new Date();
   const haceUnMesDate = new Date();
@@ -113,6 +120,9 @@ export default function ResumenStats({ transacciones, tema }: PropsResumen) {
 
   const [fechaInicio, setFechaInicio] = useState(haceUnMesDate);
   const [fechaFin, setFechaFin] = useState(hoyDate);
+  const [billeteraActivaId, setBilleteraActivaId] = useState<number | null>(
+    null,
+  );
 
   // Estados para el calendario
   const [showPicker, setShowPicker] = useState(false);
@@ -124,6 +134,13 @@ export default function ResumenStats({ transacciones, tema }: PropsResumen) {
     const finStr = obtenerClaveFecha(fechaFin);
 
     return transacciones.filter((t) => {
+      if (
+        billeteraActivaId !== null &&
+        Number(t.billetera_id) !== billeteraActivaId
+      ) {
+        return false;
+      }
+
       const fechaCruda = t.fecha ?? t.created_at;
       if (!fechaCruda) return false;
 
@@ -134,7 +151,7 @@ export default function ResumenStats({ transacciones, tema }: PropsResumen) {
         fechaLimpia <= finStr
       );
     });
-  }, [transacciones, fechaInicio, fechaFin]);
+  }, [transacciones, fechaInicio, fechaFin, billeteraActivaId]);
 
   const { totalIngresos, totalGastos, categoriasDesglose } = useMemo(() => {
     let ing = 0;
@@ -251,6 +268,50 @@ export default function ResumenStats({ transacciones, tema }: PropsResumen) {
       <Text style={[styles.titulo, { color: "#ffffff" }]}>
         📊 Resumen Financiero
       </Text>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filtroBilleteras}
+      >
+        <TouchableOpacity
+          style={[
+            styles.chipBilletera,
+            {
+              backgroundColor:
+                billeteraActivaId === null ? tema.primario : tema.inputBg,
+              borderColor:
+                billeteraActivaId === null ? tema.primario : tema.bordeColor,
+            },
+          ]}
+          onPress={() => setBilleteraActivaId(null)}
+        >
+          <Text style={styles.textoChipBilletera}>🌐 Todo</Text>
+        </TouchableOpacity>
+        {billeteras.map((billetera) => {
+          const billeteraId = Number(billetera.id);
+          const activa = billeteraActivaId === billeteraId;
+          const colorBilletera = billetera.color || tema.primario;
+
+          return (
+            <TouchableOpacity
+              key={String(billetera.id)}
+              style={[
+                styles.chipBilletera,
+                {
+                  backgroundColor: activa ? colorBilletera : tema.inputBg,
+                  borderColor: activa ? colorBilletera : tema.bordeColor,
+                },
+              ]}
+              onPress={() => setBilleteraActivaId(billeteraId)}
+            >
+              <Text style={styles.textoChipBilletera}>
+                {billetera.emoji || "👛"} {billetera.nombre}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
 
       {/* FILTRO DE FECHAS */}
       <View
@@ -425,6 +486,18 @@ export default function ResumenStats({ transacciones, tema }: PropsResumen) {
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 16 },
   titulo: { fontSize: 22, fontWeight: "bold", marginBottom: 12, marginTop: 10 },
+  filtroBilleteras: {
+    alignItems: "center",
+    paddingBottom: 12,
+  },
+  chipBilletera: {
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    marginRight: 8,
+  },
+  textoChipBilletera: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
   subtitulo: { fontSize: 16, fontWeight: "bold", marginBottom: 14 },
   card: { padding: 16, borderRadius: 16, borderWidth: 1, marginBottom: 16 },
   rowBalance: { flexDirection: "row", justifyContent: "space-between" },

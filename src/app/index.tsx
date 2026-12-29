@@ -57,6 +57,26 @@ const TEMAS = {
   },
 };
 
+const formatearHora = (fecha?: string | null) => {
+  if (!fecha) return "";
+  const fechaTransaccion = new Date(fecha);
+  if (Number.isNaN(fechaTransaccion.getTime())) return "";
+  return fechaTransaccion.toLocaleTimeString("es-PE", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+};
+
+const CATEGORIAS_PROTEGIDAS = [
+  "🐷 Ahorro",
+  "✅ Ahorro completado",
+  "🏆 Meta completada",
+  "💰 Retiro Ahorro",
+  "💸 Excedente de ahorro",
+  "↩️ Meta disuelta",
+];
+
 // Barra de carga circular personalizada para mostrar el progreso de ahorro
 const AnilloProgreso = ({
   porcentaje,
@@ -182,6 +202,8 @@ export default function HomeScreen() {
       setCargandoSesion(false);
       if (session) {
         obtenerTransacciones();
+        obtenerBilleteras();
+        obtenerAhorrosMain();
       }
     });
 
@@ -192,6 +214,8 @@ export default function HomeScreen() {
       setSesion(session);
       if (session) {
         obtenerTransacciones();
+        obtenerBilleteras();
+        obtenerAhorrosMain();
       }
     });
 
@@ -222,20 +246,36 @@ export default function HomeScreen() {
   const [metaAhorro, setMetaAhorro] = useState<number>(100);
   const [modalMetaVisible, setModalMetaVisible] = useState(false);
   const [nuevaMetaInput, setNuevaMetaInput] = useState("");
+  const [comentarioMetaAhorro, setComentarioMetaAhorro] = useState("");
+  const [nuevoComentarioMetaInput, setNuevoComentarioMetaInput] = useState("");
 
   // Lista de metas ya completadas traídas desde la tabla ahorros_main
   const [ahorrosMainList, setAhorrosMainList] = useState<any[]>([]);
+  const [billeteras, setBilleteras] = useState<any[]>([]);
+  const [billeteraActivaId, setBilleteraActivaId] = useState<number | null>(
+    null,
+  );
+  const [billeteraDepositoId, setBilleteraDepositoId] = useState<number | null>(
+    null,
+  );
+  const [modalBilleteraVisible, setModalBilleteraVisible] = useState(false);
+  const [billeteraSeleccionada, setBilleteraSeleccionada] =
+    useState<any | null>(null);
+  const [modalOpcionesBilleteraVisible, setModalOpcionesBilleteraVisible] =
+    useState(false);
+  const [nuevaBilleteraNombre, setNuevaBilleteraNombre] = useState("");
+  const [nuevaBilleteraEmoji, setNuevaBilleteraEmoji] = useState("👛");
+  const [nuevaBilleteraColor, setNuevaBilleteraColor] = useState("");
 
   // Controla si la ventana para extraer metas completadas está abierta o cerrada
   const [modalExtraerVisible, setModalExtraerVisible] = useState(false);
 
-  // Guarda temporalmente la meta que tocaste para escribirle un comentario antes de extraer
+  // Guarda temporalmente la meta completada seleccionada para extraer
   const [metaParaExtraer, setMetaParaExtraer] = useState<any>(null);
 
-  // Guarda el comentario opcional que escribas (ej. "Pago de matrícula")
-  const [comentarioRetiro, setComentarioRetiro] = useState("");
   const [temaActual, setTemaActual] = useState<keyof typeof TEMAS>("morado");
   const [modalColoresVisible, setModalColoresVisible] = useState(false);
+  const [modalPerfilVisible, setModalPerfilVisible] = useState(false);
 
   // Finalidad del ahorro en curso (ej. "Ahorros para Carro")
   const [finalidadAhorro, setFinalidadAhorro] = useState("");
@@ -258,8 +298,23 @@ export default function HomeScreen() {
     const { data } = await supabase
       .from("transacciones")
       .select("*")
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
     setTransacciones(data || []);
+  }
+
+  async function obtenerBilleteras() {
+    const { data, error } = await supabase
+      .from("billeteras")
+      .select("*")
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      Alert.alert("Error al cargar billeteras", error.message);
+      return;
+    }
+
+    setBilleteras(data || []);
   }
 
   // 1. Trae todas las metas completadas desde Supabase
@@ -274,24 +329,234 @@ export default function HomeScreen() {
     }
   }
 
+  const abrirOpcionesBilletera = (billetera: any) => {
+    setBilleteraSeleccionada(billetera);
+    setModalOpcionesBilleteraVisible(true);
+  };
+
+  const editarBilleteraSeleccionada = () => {
+    if (!billeteraSeleccionada) return;
+
+    setNuevaBilleteraNombre(billeteraSeleccionada.nombre || "");
+    setNuevaBilleteraEmoji(billeteraSeleccionada.emoji || "👛");
+    setNuevaBilleteraColor(billeteraSeleccionada.color || "");
+    setModalOpcionesBilleteraVisible(false);
+    setModalBilleteraVisible(true);
+  };
+
+  const finalizarEliminacionBilletera = async (billetera: any) => {
+    if (Number(billeteraActivaId) === Number(billetera.id)) {
+      setBilleteraActivaId(null);
+    }
+    setModalOpcionesBilleteraVisible(false);
+    setBilleteraSeleccionada(null);
+    await Promise.all([
+      obtenerBilleteras(),
+      obtenerTransacciones(),
+      obtenerAhorrosMain(),
+    ]);
+  };
+
+  const eliminarBilleteraSeleccionada = () => {
+    if (!billeteraSeleccionada) return;
+
+    const billetera = billeteraSeleccionada;
+    const id = Number(billetera.id);
+    const cantidadTransacciones = transacciones.filter(
+      (transaccion) => Number(transaccion.billetera_id) === id,
+    ).length;
+    const cantidadMetas = ahorrosMainList.filter(
+      (meta) => Number(meta.billetera_id) === id,
+    ).length;
+    const cantidadMovimientos = cantidadTransacciones + cantidadMetas;
+
+    const eliminarFilaBilletera = async () => {
+      const { error } = await supabase
+        .from("billeteras")
+        .delete()
+        .eq("id", billetera.id);
+
+      if (error) {
+        Alert.alert("Error al eliminar billetera", error.message);
+        return;
+      }
+
+      await finalizarEliminacionBilletera(billetera);
+    };
+
+    if (cantidadMovimientos === 0) {
+      setModalOpcionesBilleteraVisible(false);
+      Alert.alert(
+        "Eliminar billetera",
+        `¿Quieres eliminar la billetera ${billetera.nombre}?`,
+        [
+          { text: "Cancelar", style: "cancel" },
+          {
+            text: "Eliminar",
+            style: "destructive",
+            onPress: eliminarFilaBilletera,
+          },
+        ],
+      );
+      return;
+    }
+
+    setModalOpcionesBilleteraVisible(false);
+    Alert.alert(
+      "Billetera con movimientos",
+      `Esta billetera tiene ${cantidadTransacciones} transacciones y ${cantidadMetas} metas (${cantidadMovimientos} registros en total). ¿Qué deseas hacer?`,
+      [
+        {
+          text: "Mover a Principal",
+          onPress: async () => {
+            const principal = billeteras.find(
+              (item) =>
+                item.es_principal && Number(item.id) !== Number(billetera.id),
+            );
+            if (!principal) {
+              Alert.alert(
+                "Billetera principal no disponible",
+                "No se encontró una billetera Principal para mover los movimientos.",
+              );
+              return;
+            }
+
+            const { error: errorTransacciones } = await supabase
+              .from("transacciones")
+              .update({ billetera_id: principal.id })
+              .eq("billetera_id", billetera.id);
+            if (errorTransacciones) {
+              Alert.alert(
+                "Error al mover transacciones",
+                errorTransacciones.message,
+              );
+              return;
+            }
+
+            const { error: errorAhorros } = await supabase
+              .from("ahorros_main")
+              .update({ billetera_id: principal.id })
+              .eq("billetera_id", billetera.id);
+            if (errorAhorros) {
+              Alert.alert("Error al mover metas", errorAhorros.message);
+              return;
+            }
+
+            await eliminarFilaBilletera();
+          },
+        },
+        {
+          text: "Eliminar todo",
+          style: "destructive",
+          onPress: async () => {
+            const { error: errorTransacciones } = await supabase
+              .from("transacciones")
+              .delete()
+              .eq("billetera_id", billetera.id);
+            if (errorTransacciones) {
+              Alert.alert(
+                "Error al eliminar transacciones",
+                errorTransacciones.message,
+              );
+              return;
+            }
+
+            const { error: errorAhorros } = await supabase
+              .from("ahorros_main")
+              .delete()
+              .eq("billetera_id", billetera.id);
+            if (errorAhorros) {
+              Alert.alert("Error al eliminar metas", errorAhorros.message);
+              return;
+            }
+
+            await eliminarFilaBilletera();
+          },
+        },
+        { text: "Cancelar", style: "cancel" },
+      ],
+    );
+  };
+
+  const crearBilletera = async () => {
+    const nombre = nuevaBilleteraNombre.trim();
+    const emoji = nuevaBilleteraEmoji.trim() || "👛";
+    const color = nuevaBilleteraColor.trim();
+
+    if (!nombre) {
+      Alert.alert("Nombre incompleto", "Ingresa un nombre para la billetera.");
+      return;
+    }
+
+    if (color && !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color)) {
+      Alert.alert("Color inválido", "Usa un color hexadecimal como #8b5cf6.");
+      return;
+    }
+
+    if (billeteraSeleccionada) {
+      const { error } = await supabase
+        .from("billeteras")
+        .update({ nombre, emoji, color })
+        .eq("id", billeteraSeleccionada.id);
+
+      if (error) {
+        Alert.alert("Error al renombrar billetera", error.message);
+        return;
+      }
+
+      setModalBilleteraVisible(false);
+      setBilleteraSeleccionada(null);
+      setNuevaBilleteraNombre("");
+      setNuevaBilleteraEmoji("👛");
+      setNuevaBilleteraColor("");
+      await obtenerBilleteras();
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("billeteras")
+      .insert({
+        nombre,
+        emoji,
+        color: color || tema.primario,
+        es_principal: !billeteras.some((billetera) => billetera.es_principal),
+      })
+      .select("*")
+      .single();
+
+    if (error) {
+      Alert.alert("Error al crear billetera", error.message);
+      return;
+    }
+
+    setModalBilleteraVisible(false);
+    setNuevaBilleteraNombre("");
+    setNuevaBilleteraEmoji("👛");
+    setNuevaBilleteraColor("");
+    if (data?.id != null) {
+      setBilleteraActivaId(Number(data.id));
+    }
+    await obtenerBilleteras();
+  };
+
   // 2. Transfiere el dinero elegido a 'transacciones' y lo saca de 'ahorros_main'
   const confirmarExtraccionMeta = async () => {
     if (!metaParaExtraer) return;
 
     const nombreMeta = metaParaExtraer.concepto || "Meta completada";
-    const detalleExtra = comentarioRetiro.trim()
-      ? ` (${comentarioRetiro.trim()})`
-      : "";
 
-    // Paso A: Crear el ingreso en el Balance General con el nombre + comentario opcional
-    const { error: errorInsert } = await supabase.from("transacciones").insert([
-      {
-        concepto: `Retiro ahorro: ${nombreMeta}${detalleExtra}`,
+    // Paso A: Crear el ingreso en el Balance General
+    const { data: ingresoCreado, error: errorInsert } = await supabase
+      .from("transacciones")
+      .insert({
+        concepto: `Retiro ahorro: ${nombreMeta}`,
         monto: Number(metaParaExtraer.monto),
         tipo: "ingreso",
         categoria: "💰 Retiro Ahorro",
-      },
-    ]);
+        billetera_id: metaParaExtraer.billetera_id,
+      })
+      .select("id")
+      .single();
 
     if (errorInsert) {
       Alert.alert("Error", "No se pudo transferir el dinero a transacciones.");
@@ -299,22 +564,51 @@ export default function HomeScreen() {
     }
 
     // Paso B: Eliminar esa meta ya cobrada de ahorros_main
-    await supabase.from("ahorros_main").delete().eq("id", metaParaExtraer.id);
+    const { error: errorEliminar } = await supabase
+      .from("ahorros_main")
+      .delete()
+      .eq("id", metaParaExtraer.id);
+    if (errorEliminar) {
+      const { error: errorReversion } = await supabase
+        .from("transacciones")
+        .delete()
+        .eq("id", ingresoCreado.id);
+      Alert.alert(
+        "Error",
+        `No se pudo actualizar la meta completada: ${errorEliminar.message}${errorReversion ? `\nTampoco se pudo revertir el ingreso: ${errorReversion.message}` : ""}`,
+      );
+      return;
+    }
 
     // Paso C: Limpiar estados y refrescar ambas listas
     setMetaParaExtraer(null);
-    setComentarioRetiro("");
     setModalExtraerVisible(false);
     obtenerTransacciones();
     obtenerAhorrosMain();
   };
 
-  const ahorrosList = transacciones.filter(
+  const transaccionesBilleteraActiva =
+    billeteraActivaId === null
+      ? transacciones
+      : transacciones.filter(
+          (transaccion) =>
+            Number(transaccion.billetera_id) === billeteraActivaId,
+        );
+  const ahorrosList = transaccionesBilleteraActiva.filter(
     (t) => t.categoria && t.categoria.startsWith("🐷"),
   );
-  const transaccionesNormales = transacciones.filter(
-    (t) => !t.categoria || !t.categoria.startsWith("🐷"),
+  const transaccionesInicio = transaccionesBilleteraActiva.filter(
+    (t) =>
+      !t.categoria ||
+      !t.categoria.startsWith("🐷") ||
+      t.categoria === "🐷 Ahorro",
   );
+  const billeteraPrincipal = billeteras.find(
+    (billetera) => billetera.es_principal,
+  );
+  const billeteraOperacionId =
+    billeteraActivaId ??
+    (billeteraPrincipal?.id != null ? Number(billeteraPrincipal.id) : null);
 
   const tituloMetaActivo =
     finalidadAhorro ||
@@ -322,9 +616,33 @@ export default function HomeScreen() {
       ? ahorrosList[0].concepto.replace("Depósito Ahorro - ", "")
       : "");
 
-  const calculoBruto = transaccionesNormales.reduce((acc, curr) => {
+  const validarFinalidadMeta = () => {
+    if (tituloMetaActivo.trim()) return true;
+
+    Alert.alert(
+      "Finalidad requerida",
+      "Define primero una finalidad para tu meta de ahorro.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        {
+          text: "Configurar",
+          onPress: () => {
+            setNuevaFinalidadInput(finalidadAhorro);
+            setNuevaMetaInput(String(metaAhorro));
+            setNuevoComentarioMetaInput(comentarioMetaAhorro);
+            setModalMetaVisible(true);
+          },
+        },
+      ],
+    );
+    return false;
+  };
+
+  const calculoBruto = transaccionesBilleteraActiva.reduce((acc, curr) => {
     const valor = curr.monto || 0;
-    return curr.tipo === "ingreso" ? acc + valor : acc - valor;
+    if (curr.tipo === "ingreso") return acc + valor;
+    if (curr.tipo === "gasto") return acc - valor;
+    return acc;
   }, 0);
 
   const totalAhorrado = ahorrosList.reduce(
@@ -332,9 +650,23 @@ export default function HomeScreen() {
     0,
   );
   const totalBalance =
-    parseFloat((calculoBruto - totalAhorrado).toFixed(2)) === 0
+    parseFloat(calculoBruto.toFixed(2)) === 0
       ? 0
-      : parseFloat((calculoBruto - totalAhorrado).toFixed(2));
+      : parseFloat(calculoBruto.toFixed(2));
+
+  const balanceBilleteraDeposito = transacciones
+    .filter(
+      (transaccion) =>
+        billeteraDepositoId !== null &&
+        Number(transaccion.billetera_id) === billeteraDepositoId,
+    )
+    .reduce((balance, transaccion) => {
+      if (transaccion.tipo === "info") return balance;
+      const montoTransaccion = Number(transaccion.monto || 0);
+      if (transaccion.tipo === "ingreso") return balance + montoTransaccion;
+      if (transaccion.tipo === "gasto") return balance - montoTransaccion;
+      return balance;
+    }, 0);
 
   // Función para agregar una transacción (gasto o ingreso) con validaciones y guardado en Supabase
   const agregarTransaccion = async (tipo: "gasto" | "ingreso") => {
@@ -360,6 +692,14 @@ export default function HomeScreen() {
       return;
     }
 
+    if (billeteraOperacionId === null) {
+      Alert.alert(
+        "Billetera principal no disponible",
+        "Crea una billetera para registrar movimientos desde la vista Todo.",
+      );
+      return;
+    }
+
     let emojiFinal = "📌";
     let categoriaFinal = categoriaSeleccionada;
 
@@ -379,6 +719,7 @@ export default function HomeScreen() {
         monto: montoNum,
         tipo: tipo,
         categoria: `${emojiFinal} ${categoriaFinal}`,
+        billetera_id: billeteraOperacionId,
       },
     ]);
 
@@ -396,6 +737,8 @@ export default function HomeScreen() {
 
   // Función para depositar dinero al chanchito de ahorro, con validaciones y llamada a función SQL en Supabase
   const depositarAlChanchito = async () => {
+    if (!validarFinalidadMeta()) return;
+
     if (!monto) {
       Alert.alert("Monto incompleto", "Ingresa cuánto deseas ahorrar.");
       return;
@@ -407,10 +750,18 @@ export default function HomeScreen() {
       return;
     }
 
-    if (montoNum > totalBalance) {
+    if (billeteraDepositoId === null) {
+      Alert.alert(
+        "Billetera no disponible",
+        "Selecciona una billetera para depositar al chanchito.",
+      );
+      return;
+    }
+
+    if (montoNum > balanceBilleteraDeposito) {
       Alert.alert(
         "Saldo insuficiente",
-        "El monto que quieres meter al chanchito es mayor a tu balance disponible.",
+        "El monto que quieres meter al chanchito es mayor al balance disponible de esa billetera.",
       );
       return;
     }
@@ -418,7 +769,9 @@ export default function HomeScreen() {
     const { data, error } = await supabase.rpc("depositar_al_chanchito", {
       p_monto: montoNum,
       p_meta: metaAhorro,
-      p_finalidad: tituloMetaActivo || "Meta del chanchito",
+      p_finalidad: tituloMetaActivo.trim(),
+      p_billetera_id: billeteraDepositoId,
+      p_comentario: comentarioMetaAhorro || null,
     });
 
     if (error) {
@@ -435,11 +788,14 @@ export default function HomeScreen() {
     await obtenerTransacciones();
 
     if (data?.completada) {
+      const sobrante = Number(data.sobrante || 0);
       Alert.alert(
         "🎉 ¡LOGRASTE TU META!",
-        `Se enviaron S/ ${formatearMonto(Number(data.meta))} a ahorros_main.${Number(data.excedente) > 0 ? `\n\nEl excedente de S/ ${formatearMonto(Number(data.excedente))} volvió a tu balance general.` : ""}\n\n¡Tu chanchito está listo para comenzar de nuevo!`,
+        `Se aplicaron S/ ${formatearMonto(Number(data.aplicado || 0))} a tu meta.${sobrante > 0 ? `\n\nSolo se tomó lo necesario para completar la meta. Los S/ ${formatearMonto(sobrante)} adicionales no fueron descontados.` : ""}\n\n¡Tu chanchito está listo para comenzar de nuevo!`,
       );
       setFinalidadAhorro("");
+      setComentarioMetaAhorro("");
+      setNuevoComentarioMetaInput("");
       await obtenerAhorrosMain();
     }
   };
@@ -503,11 +859,73 @@ export default function HomeScreen() {
         {
           text: "Sí, disolver",
           onPress: async () => {
-            for (let ahorro of ahorrosList) {
-              await supabase.from("transacciones").delete().eq("id", ahorro.id);
+            const ahorrosPorBilletera = new Map<
+              number | null,
+              { monto: number }
+            >();
+            for (const ahorro of ahorrosList) {
+              const billeteraId =
+                ahorro.billetera_id == null
+                  ? null
+                  : Number(ahorro.billetera_id);
+              const grupo = ahorrosPorBilletera.get(billeteraId) || {
+                monto: 0,
+              };
+              grupo.monto += Number(ahorro.monto || 0);
+              ahorrosPorBilletera.set(billeteraId, grupo);
+            }
+
+            const ingresosMetaDisuelta = Array.from(
+              ahorrosPorBilletera.entries(),
+            ).map(([billeteraId, grupo]) => ({
+              tipo: "ingreso",
+              categoria: "↩️ Meta disuelta",
+              concepto: `Meta disuelta: ${tituloMetaActivo || "Chanchito"}`,
+              monto: grupo.monto,
+              billetera_id: billeteraId,
+            }));
+            const { data: ingresosInsertados, error: errorIngreso } =
+              await supabase
+                .from("transacciones")
+                .insert(ingresosMetaDisuelta)
+                .select("id");
+
+            if (errorIngreso) {
+              Alert.alert(
+                "Error",
+                `No se pudo devolver el ahorro al balance: ${errorIngreso.message}`,
+              );
+              return;
+            }
+
+            const { error: errorEliminar } = await supabase
+              .from("transacciones")
+              .delete()
+              .in(
+                "id",
+                ahorrosList.map((ahorro) => ahorro.id),
+              );
+
+            if (errorEliminar) {
+              const idsIngresos = (ingresosInsertados || []).map(
+                (ingreso) => ingreso.id,
+              );
+              const { error: errorReversion } = idsIngresos.length
+                ? await supabase
+                    .from("transacciones")
+                    .delete()
+                    .in("id", idsIngresos)
+                : { error: null };
+              Alert.alert(
+                "Error",
+                `No se pudieron retirar los depósitos del chanchito: ${errorEliminar.message}${errorReversion ? `\nTampoco se pudo revertir el ingreso: ${errorReversion.message}` : ""}`,
+              );
+              return;
             }
             setFinalidadAhorro("");
-            obtenerTransacciones();
+            setComentarioMetaAhorro("");
+            setNuevoComentarioMetaInput("");
+            await obtenerTransacciones();
           },
         },
       ],
@@ -547,7 +965,7 @@ export default function HomeScreen() {
   // Filtra las transacciones normales según la fecha seleccionada si se está filtrando
   const transaccionesFiltradas =
     filtrandoPorFecha && fechaSeleccionada
-      ? transaccionesNormales.filter((i) => {
+      ? transaccionesInicio.filter((i) => {
           const d = new Date(i.created_at);
           return (
             d.getDate() === fechaSeleccionada.getDate() &&
@@ -555,7 +973,7 @@ export default function HomeScreen() {
             d.getFullYear() === fechaSeleccionada.getFullYear()
           );
         })
-      : transaccionesNormales;
+      : transaccionesInicio;
 
   const transaccionesConSeccion = transaccionesFiltradas.map((i) => ({
     ...i,
@@ -610,6 +1028,23 @@ export default function HomeScreen() {
   return (
     <View style={[styles.container, { backgroundColor: tema.fondoApp }]}>
       <StatusBar barStyle="light-content" />
+      <View style={styles.appHeader}>
+        <View style={styles.appBrand}>
+          <Text style={styles.appBrandIcon}>💰</Text>
+          <Text style={styles.appBrandName}>UMoney</Text>
+        </View>
+        <TouchableOpacity
+          style={[
+            styles.profileButton,
+            { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
+          ]}
+          onPress={() => setModalPerfilVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Abrir menú de perfil"
+        >
+          <Text style={styles.profileButtonText}>👤</Text>
+        </TouchableOpacity>
+      </View>
 
       {/* SECCIÓN 1: HOME (CUENTAS) */}
       {tabActiva === 0 && (
@@ -622,16 +1057,6 @@ export default function HomeScreen() {
           >
             <View style={styles.headerTopRow}>
               <Text style={styles.subTitle}>Balance actual</Text>
-              <TouchableOpacity
-                style={[
-                  styles.logoutButton,
-                  { flexDirection: "row", alignItems: "center", gap: 4 },
-                ]}
-                onPress={cerrarSesion}
-              >
-                <Text style={{ fontSize: 12 }}>🚪</Text>
-                <Text style={styles.logoutText}>Salir</Text>
-              </TouchableOpacity>
             </View>
             <View style={styles.balanceRow}>
               <Text style={styles.balanceAmount}>
@@ -646,6 +1071,79 @@ export default function HomeScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: 120 }}
           >
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.billeterasChips}
+            >
+              <TouchableOpacity
+                style={[
+                  styles.billeteraChip,
+                  {
+                    backgroundColor:
+                      billeteraActivaId === null
+                        ? tema.primario
+                        : tema.cardBg,
+                    borderColor:
+                      billeteraActivaId === null
+                        ? tema.primario
+                        : tema.bordeColor,
+                  },
+                ]}
+                onPress={() => setBilleteraActivaId(null)}
+              >
+                <Text style={styles.billeteraChipText}>🌐 Todo</Text>
+              </TouchableOpacity>
+              {billeteras.map((billetera) => {
+                const billeteraId = Number(billetera.id);
+                const activa = billeteraActivaId === billeteraId;
+                const colorBilletera = billetera.color || tema.primario;
+
+                return (
+                  <TouchableOpacity
+                    key={String(billetera.id)}
+                    style={[
+                      styles.billeteraChip,
+                      {
+                        backgroundColor: activa
+                          ? colorBilletera
+                          : tema.cardBg,
+                        borderColor: activa
+                          ? colorBilletera
+                          : tema.bordeColor,
+                      },
+                    ]}
+                    onPress={() => setBilleteraActivaId(billeteraId)}
+                    delayLongPress={3000}
+                    onLongPress={() => abrirOpcionesBilletera(billetera)}
+                  >
+                    <Text style={styles.billeteraChipText}>
+                      {billetera.emoji || "👛"} {billetera.nombre}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              <TouchableOpacity
+                style={[
+                  styles.billeteraChip,
+                  {
+                    backgroundColor: tema.inputBg,
+                    borderColor: tema.bordeColor,
+                  },
+                ]}
+                onPress={() => {
+                  setBilleteraSeleccionada(null);
+                  setNuevaBilleteraNombre("");
+                  setNuevaBilleteraEmoji("👛");
+                  setNuevaBilleteraColor("");
+                  setModalBilleteraVisible(true);
+                }}
+              >
+                <Text style={[styles.billeteraChipText, { color: tema.primario }]}>
+                  + Nueva
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
             <View style={styles.listContainer}>
               <View style={styles.listHeaderRow}>
                 <Text style={styles.sectionTitle}>
@@ -707,6 +1205,7 @@ export default function HomeScreen() {
                 </View>
               ) : (
                 transaccionesConSeccion.map((item, index) => {
+                  const esInformativa = item.tipo === "info";
                   const esIngreso = item.tipo === "ingreso";
                   const montoFormateado = formatearMonto(item.monto || 0);
                   const mostrarEncabezado =
@@ -733,14 +1232,26 @@ export default function HomeScreen() {
                       <View
                         style={[
                           styles.transactionCard,
-                          { backgroundColor: tema.cardBg },
+                          {
+                            backgroundColor: esInformativa
+                              ? tema.inputBg
+                              : tema.cardBg,
+                            borderWidth: esInformativa ? 1 : 0,
+                            borderColor: esInformativa
+                              ? tema.primario
+                              : "transparent",
+                          },
                         ]}
                       >
                         <View style={styles.transactionLeft}>
                           <View
                             style={[
                               styles.categoryIconContainer,
-                              { backgroundColor: tema.inputBg },
+                              {
+                                backgroundColor: esInformativa
+                                  ? tema.bordeColor
+                                  : tema.inputBg,
+                              },
                             ]}
                           >
                             <Text style={styles.categoryEmoji}>
@@ -752,29 +1263,59 @@ export default function HomeScreen() {
                               {item.concepto}
                             </Text>
                             <Text style={styles.itemCategoria}>
-                              {partesCat.slice(1).join(" ")}
+                              {esInformativa
+                                ? "Meta lograda"
+                                : partesCat.slice(1).join(" ")}
+                            </Text>
+                            <Text style={{ color: "#64748b", fontSize: 11 }}>
+                              {formatearHora(item.created_at || item.fecha)}
                             </Text>
                           </View>
                         </View>
                         <View style={styles.montoYAcciones}>
-                          <Text
-                            style={[
-                              styles.itemMonto,
-                              { color: esIngreso ? "#22c55e" : "#f43f5e" },
-                            ]}
-                          >
-                            {esIngreso
-                              ? `+ S/ ${montoFormateado}`
-                              : `- S/ ${montoFormateado}`}
-                          </Text>
-                          <TouchableOpacity
-                            onPress={() => eliminarTransaccion(item)}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Opciones para ${item.concepto}`}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          >
-                            <Text style={styles.threeDots}>⋮</Text>
-                          </TouchableOpacity>
+                          {esInformativa ? (
+                            <Text
+                              style={{
+                                color: "#fbbf24",
+                                fontSize: 13,
+                                fontWeight: "600",
+                                textAlign: "right",
+                              }}
+                            >
+                              Meta: S/ {montoFormateado}
+                            </Text>
+                          ) : (
+                            <Text
+                              style={[
+                                styles.itemMonto,
+                                {
+                                  color: esIngreso
+                                    ? "#22c55e"
+                                    : "#f43f5e",
+                                },
+                              ]}
+                            >
+                              {esIngreso
+                                ? `+ S/ ${montoFormateado}`
+                                : `- S/ ${montoFormateado}`}
+                            </Text>
+                          )}
+                          {!esInformativa &&
+                            !CATEGORIAS_PROTEGIDAS.includes(item.categoria) && (
+                            <TouchableOpacity
+                              onPress={() => eliminarTransaccion(item)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Opciones para ${item.concepto}`}
+                              hitSlop={{
+                                top: 8,
+                                bottom: 8,
+                                left: 8,
+                                right: 8,
+                              }}
+                            >
+                              <Text style={styles.threeDots}>⋮</Text>
+                            </TouchableOpacity>
+                          )}
                         </View>
                       </View>
                     </View>
@@ -788,7 +1329,11 @@ export default function HomeScreen() {
 
       {/* 📊 TAB 1: RESUMEN Y ESTADÍSTICAS */}
       <View style={{ flex: 1, display: tabActiva === 1 ? "flex" : "none" }}>
-        <ResumenStats transacciones={transacciones} tema={tema} />
+        <ResumenStats
+          transacciones={transacciones}
+          tema={tema}
+          billeteras={billeteras}
+        />
       </View>
 
       {/* SECCIÓN 3: AHORROS */}
@@ -933,17 +1478,22 @@ export default function HomeScreen() {
                           <Text style={styles.itemCategoria}>
                             Ahorro registrado
                           </Text>
+                          <Text style={{ color: "#64748b", fontSize: 11 }}>
+                            {formatearHora(item.created_at || item.fecha)}
+                          </Text>
                         </View>
                       </View>
                       <View style={styles.montoYAcciones}>
                         <Text style={[styles.itemMonto, { color: "#22c55e" }]}>
                           + S/ {montoFormateado}
                         </Text>
-                        <TouchableOpacity
-                          onPress={() => eliminarDepositoAhorro(item)}
-                        >
-                          <Text style={styles.threeDots}>⋮</Text>
-                        </TouchableOpacity>
+                        {!CATEGORIAS_PROTEGIDAS.includes(item.categoria) && (
+                          <TouchableOpacity
+                            onPress={() => eliminarDepositoAhorro(item)}
+                          >
+                            <Text style={styles.threeDots}>⋮</Text>
+                          </TouchableOpacity>
+                        )}
                       </View>
                     </View>
                   </View>
@@ -1088,6 +1638,40 @@ export default function HomeScreen() {
                 <Text style={styles.chanchitoFormHeader}>
                   🐷 Depositar a tu Chanchito
                 </Text>
+                <Text style={styles.labelCategoria}>Extraer dinero de:</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.billeterasChips}
+                >
+                  {billeteras.map((billetera) => {
+                    const billeteraId = Number(billetera.id);
+                    const seleccionada = billeteraDepositoId === billeteraId;
+                    const colorBilletera = billetera.color || tema.primario;
+
+                    return (
+                      <TouchableOpacity
+                        key={String(billetera.id)}
+                        style={[
+                          styles.billeteraChip,
+                          {
+                            backgroundColor: seleccionada
+                              ? colorBilletera
+                              : tema.inputBg,
+                            borderColor: seleccionada
+                              ? colorBilletera
+                              : tema.bordeColor,
+                          },
+                        ]}
+                        onPress={() => setBilleteraDepositoId(billeteraId)}
+                      >
+                        <Text style={styles.billeteraChipText}>
+                          {billetera.emoji || "👛"} {billetera.nombre}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
                 <TextInput
                   style={[
                     styles.input,
@@ -1165,6 +1749,7 @@ export default function HomeScreen() {
                 }
                 setNuevaFinalidadInput(finalidadAhorro);
                 setNuevaMetaInput(String(metaAhorro));
+                setNuevoComentarioMetaInput(comentarioMetaAhorro);
                 setModalMetaVisible(true);
               }}
             >
@@ -1254,6 +1839,20 @@ export default function HomeScreen() {
               value={nuevaMetaInput}
               onChangeText={setNuevaMetaInput}
             />
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: tema.inputBg,
+                  borderColor: tema.bordeColor,
+                  width: "100%",
+                },
+              ]}
+              placeholder="Comentario opcional (motivo de la meta)"
+              placeholderTextColor="#94a3b8"
+              value={nuevoComentarioMetaInput}
+              onChangeText={setNuevoComentarioMetaInput}
+            />
             <TouchableOpacity
               style={[
                 styles.cerrarModalBtn,
@@ -1264,11 +1863,20 @@ export default function HomeScreen() {
                 },
               ]}
               onPress={() => {
+                if (!nuevaFinalidadInput.trim()) {
+                  Alert.alert(
+                    "Finalidad requerida",
+                    "Ingresa una finalidad para tu meta de ahorro.",
+                  );
+                  return;
+                }
                 const val = parseFloat(nuevaMetaInput);
                 if (!isNaN(val) && val > 0) setMetaAhorro(val);
                 setFinalidadAhorro(nuevaFinalidadInput.trim());
+                setComentarioMetaAhorro(nuevoComentarioMetaInput.trim());
                 setModalMetaVisible(false);
                 setNuevaMetaInput("");
+                setNuevoComentarioMetaInput("");
               }}
             >
               <Text style={styles.cerrarModalText}>Guardar Meta</Text>
@@ -1279,6 +1887,7 @@ export default function HomeScreen() {
                 setModalMetaVisible(false);
                 setNuevaMetaInput("");
                 setNuevaFinalidadInput("");
+                setNuevoComentarioMetaInput("");
               }}
             >
               <Text style={styles.cerrarGloboText}>Cancelar</Text>
@@ -1294,7 +1903,6 @@ export default function HomeScreen() {
         onRequestClose={() => {
           setModalExtraerVisible(false);
           setMetaParaExtraer(null);
-          setComentarioRetiro("");
         }}
       >
         <View style={styles.modalOverlay}>
@@ -1344,30 +1952,44 @@ export default function HomeScreen() {
                   S/ {formatearMonto(Number(metaParaExtraer.monto || 0))}
                 </Text>
 
-                <TextInput
-                  style={[
-                    styles.input,
-                    {
+                {metaParaExtraer.comentario?.trim() ? (
+                  <View
+                    style={{
+                      width: "100%",
                       backgroundColor: tema.inputBg,
                       borderColor: tema.bordeColor,
-                      width: "100%",
-                    },
-                  ]}
-                  placeholder="Comentario opcional (ej. Compra de repuestos)"
-                  placeholderTextColor="#94a3b8"
-                  value={comentarioRetiro}
-                  onChangeText={setComentarioRetiro}
-                />
+                      borderWidth: 1,
+                      borderRadius: 12,
+                      padding: 12,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#94a3b8",
+                        fontSize: 11,
+                        marginBottom: 4,
+                      }}
+                    >
+                      Comentario de la meta
+                    </Text>
+                    <Text style={{ color: "#e2e8f0", fontSize: 14 }}>
+                      {metaParaExtraer.comentario.trim()}
+                    </Text>
+                  </View>
+                ) : null}
 
                 <View style={styles.buttonRow}>
                   <TouchableOpacity
                     style={[styles.button, { backgroundColor: "#475569" }]}
                     onPress={() => {
+                      setModalExtraerVisible(false);
                       setMetaParaExtraer(null);
-                      setComentarioRetiro("");
                     }}
                   >
-                    <Text style={styles.buttonTextLight}>Volver</Text>
+                    <Text style={styles.buttonTextLight}>
+                      Volver / Cancelar
+                    </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.button, styles.buttonIngreso]}
@@ -1399,7 +2021,7 @@ export default function HomeScreen() {
                         {meta.concepto || "Meta del chanchito"}
                       </Text>
                       <Text style={styles.itemCategoria}>
-                        Toca para extraer y agregar comentario
+                        Toca para ver la meta
                       </Text>
                     </View>
                     <Text style={[styles.itemMonto, { color: "#22c55e" }]}>
@@ -1410,23 +2032,233 @@ export default function HomeScreen() {
               </ScrollView>
             )}
 
+            {!metaParaExtraer && (
+              <TouchableOpacity
+                style={[
+                  styles.cerrarModalBtn,
+                  {
+                    backgroundColor: tema.primario,
+                    marginTop: 15,
+                    width: "100%",
+                    alignItems: "center",
+                  },
+                ]}
+                onPress={() => {
+                  setModalExtraerVisible(false);
+                  setMetaParaExtraer(null);
+                }}
+              >
+                <Text style={styles.cerrarModalText}>Cerrar</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        transparent={true}
+        visible={modalPerfilVisible}
+        onRequestClose={() => setModalPerfilVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalContentVertical,
+              { backgroundColor: tema.cardBg },
+            ]}
+          >
+            <Text style={styles.modalTitle}>Perfil</Text>
+            <TouchableOpacity
+              style={[
+                styles.buttonFull,
+                { backgroundColor: tema.primario, width: "100%" },
+              ]}
+              onPress={() => {
+                setModalPerfilVisible(false);
+                setModalColoresVisible(true);
+              }}
+            >
+              <Text style={styles.buttonTextLight}>🎨 Tema visual</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.buttonFull,
+                { backgroundColor: "#ef4444", width: "100%", marginTop: 10 },
+              ]}
+              onPress={() => {
+                setModalPerfilVisible(false);
+                cerrarSesion();
+              }}
+            >
+              <Text style={styles.buttonTextLight}>🚪 Cerrar sesión</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
+              onPress={() => setModalPerfilVisible(false)}
+            >
+              <Text style={styles.cerrarGloboText}>Cancelar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        transparent={true}
+        visible={modalOpcionesBilleteraVisible}
+        onRequestClose={() => {
+          setModalOpcionesBilleteraVisible(false);
+          setBilleteraSeleccionada(null);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalContentVertical,
+              { backgroundColor: tema.cardBg },
+            ]}
+          >
+            <Text style={styles.modalTitle}>
+              {billeteraSeleccionada
+                ? `${billeteraSeleccionada.emoji || "👛"} ${billeteraSeleccionada.nombre}`
+                : "Opciones de billetera"}
+            </Text>
+            <TouchableOpacity
+              style={[
+                styles.buttonFull,
+                { backgroundColor: tema.primario, width: "100%" },
+              ]}
+              onPress={editarBilleteraSeleccionada}
+            >
+              <Text style={styles.buttonTextLight}>✏️ Renombrar</Text>
+            </TouchableOpacity>
+            {billeteraSeleccionada?.es_principal ? (
+              <Text
+                style={{
+                  color: "#cbd5e1",
+                  textAlign: "center",
+                  marginTop: 12,
+                }}
+              >
+                No se puede eliminar la billetera principal.
+              </Text>
+            ) : (
+              <TouchableOpacity
+                style={[
+                  styles.buttonFull,
+                  {
+                    backgroundColor: "#ef4444",
+                    width: "100%",
+                    marginTop: 10,
+                  },
+                ]}
+                onPress={eliminarBilleteraSeleccionada}
+              >
+                <Text style={styles.buttonTextLight}>🗑️ Eliminar</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
+              onPress={() => {
+                setModalOpcionesBilleteraVisible(false);
+                setBilleteraSeleccionada(null);
+              }}
+            >
+              <Text style={styles.cerrarGloboText}>Cancelar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        transparent={true}
+        visible={modalBilleteraVisible}
+        onRequestClose={() => setModalBilleteraVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalContentVertical,
+              { backgroundColor: tema.cardBg },
+            ]}
+          >
+            <Text style={styles.modalTitle}>
+              {billeteraSeleccionada ? "Editar billetera" : "Nueva billetera"}
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: tema.inputBg,
+                  borderColor: tema.bordeColor,
+                  width: "100%",
+                },
+              ]}
+              placeholder="Nombre (ej. Viajes)"
+              placeholderTextColor="#94a3b8"
+              value={nuevaBilleteraNombre}
+              onChangeText={setNuevaBilleteraNombre}
+              maxLength={40}
+            />
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: tema.inputBg,
+                  borderColor: tema.bordeColor,
+                  width: "100%",
+                },
+              ]}
+              placeholder="Emoji (ej. ✈️)"
+              placeholderTextColor="#94a3b8"
+              value={nuevaBilleteraEmoji}
+              onChangeText={setNuevaBilleteraEmoji}
+              maxLength={8}
+            />
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: tema.inputBg,
+                  borderColor: tema.bordeColor,
+                  width: "100%",
+                },
+              ]}
+              placeholder={`Color opcional (ej. ${tema.primario})`}
+              placeholderTextColor="#94a3b8"
+              value={nuevaBilleteraColor}
+              onChangeText={setNuevaBilleteraColor}
+              autoCapitalize="none"
+              maxLength={7}
+            />
             <TouchableOpacity
               style={[
                 styles.cerrarModalBtn,
                 {
                   backgroundColor: tema.primario,
-                  marginTop: 15,
                   width: "100%",
                   alignItems: "center",
                 },
               ]}
+              onPress={crearBilletera}
+            >
+              <Text style={styles.cerrarModalText}>
+                {billeteraSeleccionada ? "Guardar cambios" : "Crear billetera"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
               onPress={() => {
-                setModalExtraerVisible(false);
-                setMetaParaExtraer(null);
-                setComentarioRetiro("");
+                setModalBilleteraVisible(false);
+                setBilleteraSeleccionada(null);
+                setNuevaBilleteraNombre("");
+                setNuevaBilleteraEmoji("👛");
+                setNuevaBilleteraColor("");
               }}
             >
-              <Text style={styles.cerrarModalText}>Cerrar</Text>
+              <Text style={styles.cerrarGloboText}>Cancelar</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1492,10 +2324,21 @@ export default function HomeScreen() {
       </Modal>
 
       {/* 3. NUEVO BOTÓN FLOTANTE (+) */}
-      {tabActiva !== 1 && (
+      {tabActiva !== 1 && (tabActiva !== 0 || billeteraActivaId !== null) && (
         <TouchableOpacity
           style={[styles.botonFlotante, { backgroundColor: tema.primario }]}
-          onPress={() => setModalMasVisible(true)}
+          onPress={() => {
+            if (tabActiva === 2) {
+              if (!validarFinalidadMeta()) return;
+              setBilleteraDepositoId(
+                billeteraActivaId ??
+                  (billeteraPrincipal?.id != null
+                    ? Number(billeteraPrincipal.id)
+                    : null),
+              );
+            }
+            setModalMasVisible(true);
+          }}
           activeOpacity={0.8}
         >
           <Text style={styles.textoBotonFlotante}>+</Text>
@@ -1515,8 +2358,6 @@ export default function HomeScreen() {
         <TouchableOpacity
           style={styles.tabBoton}
           onPress={() => setTabActiva(0)}
-          onLongPress={() => setModalColoresVisible(true)}
-          delayLongPress={500}
         >
           <Text style={styles.tabIcono}>🏠</Text>
           <Text
@@ -1610,19 +2451,44 @@ const styles = StyleSheet.create({
   tabBoton: { alignItems: "center", justifyContent: "center", flex: 1 },
   tabIcono: { fontSize: 24, marginBottom: 2 },
   tabTexto: { color: "#94a3b8", fontSize: 10 },
+  appHeader: {
+    minHeight: 44,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  appBrand: { flexDirection: "row", alignItems: "center" },
+  appBrandIcon: { fontSize: 22, marginRight: 8 },
+  appBrandName: { color: "#ffffff", fontSize: 18, fontWeight: "bold" },
+  profileButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  profileButtonText: { fontSize: 20 },
+  billeterasChips: {
+    alignItems: "center",
+    paddingHorizontal: 2,
+    paddingVertical: 4,
+  },
+  billeteraChip: {
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    marginRight: 8,
+  },
+  billeteraChipText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
   headerTopRow: {
     width: "100%",
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
   },
-  logoutButton: {
-    backgroundColor: "rgba(255, 255, 255, 0.15)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  logoutText: { color: "#ffffff", fontSize: 12, fontWeight: "bold" },
   container: { flex: 1, paddingHorizontal: 20, paddingTop: 45 },
   tabContent: { flex: 1, paddingBottom: 80 },
   header: {
