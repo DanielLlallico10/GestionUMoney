@@ -1,8 +1,10 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
+import * as Haptics from "expo-haptics";
 import { Fragment, useMemo, useState } from "react";
 import {
-  Alert,
+  Animated,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +12,10 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import AlertaTemada, {
+  type AlertaTemadaBoton,
+  type AlertaTemadaTipo,
+} from "../components/AlertaTemada";
 import Svg, {
   Circle,
   Line,
@@ -17,6 +23,12 @@ import Svg, {
   Rect,
   Text as SvgText,
 } from "react-native-svg";
+
+const darFeedbackSeleccion = () => {
+  if (Platform.OS !== "web") {
+    void Haptics.selectionAsync();
+  }
+};
 
 interface Transaccion {
   id: string | number;
@@ -35,6 +47,9 @@ interface TemaResumen {
   inputBg: string;
   bordeColor: string;
   primario: string;
+  textoPrincipal: string;
+  textoSecundario: string;
+  textoSobrePrimario: string;
 }
 
 interface PropsResumen {
@@ -71,7 +86,7 @@ const COLORES_CATEGORIAS = [
   "#06b6d4",
   "#f59e0b",
   "#ef4444",
-  "#22c55e",
+  "#10B981",
   "#ec4899",
   "#3b82f6",
   "#f97316",
@@ -209,13 +224,28 @@ export default function ResumenStats({
   const [categoriasSeleccionadas, setCategoriasSeleccionadas] = useState<
     string[]
   >([]);
-  const [tipoCategorias, setTipoCategorias] =
-    useState<TipoCategorias>("ambos");
+  const [tipoCategorias, setTipoCategorias] = useState<TipoCategorias>("ambos");
   const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
   const [tipoCategoriasBorrador, setTipoCategoriasBorrador] =
     useState<TipoCategorias>("ambos");
   const [categoriasBorrador, setCategoriasBorrador] = useState<string[]>([]);
   const [anchoContenedorGrafico, setAnchoContenedorGrafico] = useState(0);
+  const [opacidadGrafico] = useState(() => new Animated.Value(1));
+  const [alertaTemada, setAlertaTemada] = useState<{
+    titulo: string;
+    mensaje: string;
+    tipo: AlertaTemadaTipo;
+    botones: AlertaTemadaBoton[];
+  } | null>(null);
+
+  const mostrarAlerta = (titulo: string, mensaje: string) => {
+    setAlertaTemada({
+      titulo,
+      mensaje,
+      tipo: "error",
+      botones: [{ texto: "OK" }],
+    });
+  };
 
   // Estados para el calendario
   const [showPicker, setShowPicker] = useState(false);
@@ -233,9 +263,7 @@ export default function ResumenStats({
       if (transaccion.tipo.toLowerCase().trim() === "info") return false;
       if (
         billeterasSeleccionadasIds.length > 0 &&
-        !billeterasSeleccionadasIds.includes(
-          Number(transaccion.billetera_id),
-        )
+        !billeterasSeleccionadasIds.includes(Number(transaccion.billetera_id))
       ) {
         return false;
       }
@@ -328,16 +356,9 @@ export default function ResumenStats({
       .sort((a, b) => b.monto - a.monto);
 
     return { movimientos, categoriasDesglose };
-  }, [
-    transaccionesFiltradas,
-    categoriasSeleccionadas,
-    tipoCategorias,
-  ]);
+  }, [transaccionesFiltradas, categoriasSeleccionadas, tipoCategorias]);
 
-  const {
-    movimientos,
-    categoriasDesglose,
-  } = datosProcesados;
+  const { movimientos, categoriasDesglose } = datosProcesados;
 
   const velasDiarias = useMemo(() => {
     const eventos = movimientos
@@ -420,7 +441,10 @@ export default function ResumenStats({
   const renderizarGrafico = () => {
     if (tipoGrafico === "velas") {
       const margen = { izquierda: 10, derecha: 64, arriba: 18, abajo: 32 };
-      const anchoArea = Math.max(1, anchoGrafico - margen.izquierda - margen.derecha);
+      const anchoArea = Math.max(
+        1,
+        anchoGrafico - margen.izquierda - margen.derecha,
+      );
       const altoArea = altoGrafico - margen.arriba - margen.abajo;
       const valores = velasDiarias.flatMap((vela) => [vela.low, vela.high]);
       let minimo = Math.min(...valores);
@@ -447,9 +471,11 @@ export default function ResumenStats({
         ),
       );
       const ultimaVela = velasDiarias[velasDiarias.length - 1];
-      const colorUltimaVela = ultimaVela.close >= ultimaVela.open ? "#10b981" : "#ef4444";
-      const niveles = Array.from({ length: 5 }, (_, indice) =>
-        maximo - (rango * indice) / 4,
+      const colorUltimaVela =
+        ultimaVela.close >= ultimaVela.open ? "#10b981" : "#ef4444";
+      const niveles = Array.from(
+        { length: 5 },
+        (_, indice) => maximo - (rango * indice) / 4,
       );
 
       return (
@@ -463,14 +489,14 @@ export default function ResumenStats({
                   y1={y}
                   x2={anchoGrafico - margen.derecha}
                   y2={y}
-                  stroke="#94a3b8"
+                  stroke={tema.textoSecundario}
                   strokeOpacity={0.14}
                   strokeWidth={1}
                 />
                 <SvgText
                   x={anchoGrafico - 4}
                   y={y + 3}
-                  fill="#94a3b8"
+                  fill={tema.textoSecundario}
                   fillOpacity={0.8}
                   fontSize={8}
                   textAnchor="end"
@@ -489,7 +515,7 @@ export default function ResumenStats({
                 y1={margen.arriba}
                 x2={x}
                 y2={margen.arriba + altoArea}
-                stroke="#94a3b8"
+                stroke={tema.textoSecundario}
                 strokeOpacity={0.1}
                 strokeWidth={1}
               />
@@ -538,7 +564,7 @@ export default function ResumenStats({
                 key={`fecha-${velasDiarias[indice].fecha}`}
                 x={x}
                 y={altoGrafico - 7}
-                fill="#cbd5e1"
+                fill={tema.textoSecundario}
                 fontSize={9}
                 textAnchor="middle"
               >
@@ -548,7 +574,13 @@ export default function ResumenStats({
           })}
           <Rect
             x={anchoGrafico - margen.derecha + 2}
-            y={Math.max(margen.arriba, Math.min(margen.arriba + altoArea - 19, yDeValor(ultimaVela.close) - 9))}
+            y={Math.max(
+              margen.arriba,
+              Math.min(
+                margen.arriba + altoArea - 19,
+                yDeValor(ultimaVela.close) - 9,
+              ),
+            )}
             width={58}
             height={18}
             rx={7}
@@ -556,7 +588,13 @@ export default function ResumenStats({
           />
           <SvgText
             x={anchoGrafico - margen.derecha + 31}
-            y={Math.max(margen.arriba + 12, Math.min(margen.arriba + altoArea - 7, yDeValor(ultimaVela.close) + 3))}
+            y={Math.max(
+              margen.arriba + 12,
+              Math.min(
+                margen.arriba + altoArea - 7,
+                yDeValor(ultimaVela.close) + 3,
+              ),
+            )}
             fill="#ffffff"
             fontSize={8}
             fontWeight="bold"
@@ -588,7 +626,8 @@ export default function ResumenStats({
             ) : (
               datosGraficoPositivos.map((item) => {
                 const inicio = anguloActual;
-                const fin = inicio + (item.population / totalGrafico) * 2 * Math.PI;
+                const fin =
+                  inicio + (item.population / totalGrafico) * 2 * Math.PI;
                 anguloActual = fin;
                 return (
                   <Path
@@ -606,11 +645,24 @@ export default function ResumenStats({
                 );
               })
             )}
-            <Circle cx={centroX} cy={centroY} r={radioInterior} fill={tema.cardBg} />
+            <Circle
+              cx={centroX}
+              cy={centroY}
+              r={radioInterior}
+              fill={tema.cardBg}
+            />
           </Svg>
           <View style={styles.donaCentro}>
-            <Text style={styles.donaTextoTotal}>Total</Text>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={styles.donaMontoTotal}>
+            <Text
+              style={[styles.donaTextoTotal, { color: tema.textoSecundario }]}
+            >
+              Total
+            </Text>
+            <Text
+              adjustsFontSizeToFit
+              numberOfLines={1}
+              style={[styles.donaMontoTotal, { color: tema.textoPrincipal }]}
+            >
               S/ {totalGrafico.toFixed(2)}
             </Text>
           </View>
@@ -621,11 +673,17 @@ export default function ResumenStats({
     const margenIzquierdo = 32;
     const margenSuperior = 32;
     const margenInferior = 50;
-    const anchoContenido = Math.max(anchoGrafico, datosGraficoPositivos.length * 48);
+    const anchoContenido = Math.max(
+      anchoGrafico,
+      datosGraficoPositivos.length * 48,
+    );
     const anchoArea = anchoContenido - margenIzquierdo - 8;
     const altoArea = altoGrafico - margenSuperior - margenInferior;
     const baseY = margenSuperior + altoArea;
-    const maximo = Math.max(...datosGraficoPositivos.map((item) => item.population), 1);
+    const maximo = Math.max(
+      ...datosGraficoPositivos.map((item) => item.population),
+      1,
+    );
     const espacio = anchoArea / Math.max(1, datosGraficoPositivos.length);
     const anchoBarra = Math.min(34, espacio * 0.58);
 
@@ -642,7 +700,8 @@ export default function ResumenStats({
           />
           {datosGraficoPositivos.map((item, index) => {
             const altoBarra = (item.population / maximo) * altoArea;
-            const x = margenIzquierdo + espacio * index + (espacio - anchoBarra) / 2;
+            const x =
+              margenIzquierdo + espacio * index + (espacio - anchoBarra) / 2;
             const y = baseY - altoBarra;
             return (
               <Fragment key={item.name}>
@@ -688,13 +747,13 @@ export default function ResumenStats({
     if (!selectedDate) return;
 
     if (selectedDate > hoyDate) {
-      Alert.alert("Fecha inválida", "No puedes seleccionar una fecha futura.");
+      mostrarAlerta("Fecha inválida", "No puedes seleccionar una fecha futura.");
       return;
     }
 
     if (tipoPicker === "inicio") {
       if (selectedDate > fechaFin) {
-        Alert.alert(
+        mostrarAlerta(
           "Error",
           "La fecha de inicio no puede ser mayor a la fecha de fin.",
         );
@@ -704,7 +763,7 @@ export default function ResumenStats({
       }
     } else {
       if (selectedDate < fechaInicio) {
-        Alert.alert(
+        mostrarAlerta(
           "Error",
           "La fecha de fin no puede ser menor a la fecha de inicio.",
         );
@@ -751,12 +810,13 @@ export default function ResumenStats({
     tipoCategorias !== "ambos" || categoriasSeleccionadas.length > 0;
 
   return (
+    <>
     <ScrollView
       style={[styles.container, { backgroundColor: tema.fondoApp }]}
       contentContainerStyle={{ paddingBottom: 100 }}
       showsVerticalScrollIndicator={false}
     >
-      <Text style={[styles.titulo, { color: "#ffffff" }]}>
+      <Text style={[styles.titulo, { color: tema.textoPrincipal }]}>
         📊 Resumen Financiero
       </Text>
 
@@ -766,6 +826,8 @@ export default function ResumenStats({
         contentContainerStyle={styles.filtroBilleteras}
       >
         <TouchableOpacity
+          activeOpacity={0.75}
+          onPressIn={darFeedbackSeleccion}
           style={[
             styles.chipBilletera,
             {
@@ -781,7 +843,19 @@ export default function ResumenStats({
           ]}
           onPress={() => setBilleterasSeleccionadasIds([])}
         >
-          <Text style={styles.textoChipBilletera}>🌐 Todo</Text>
+          <Text
+            style={[
+              styles.textoChipBilletera,
+              {
+                color:
+                  billeterasSeleccionadasIds.length === 0
+                    ? tema.textoSobrePrimario
+                    : tema.textoPrincipal,
+              },
+            ]}
+          >
+            🌐 Todo
+          </Text>
         </TouchableOpacity>
         {billeteras.map((billetera) => {
           const billeteraId = Number(billetera.id);
@@ -789,6 +863,8 @@ export default function ResumenStats({
 
           return (
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               key={String(billetera.id)}
               style={[
                 styles.chipBilletera,
@@ -805,7 +881,16 @@ export default function ResumenStats({
                 )
               }
             >
-              <Text style={styles.textoChipBilletera}>
+              <Text
+                style={[
+                  styles.textoChipBilletera,
+                  {
+                    color: activa
+                      ? tema.textoSobrePrimario
+                      : tema.textoPrincipal,
+                  },
+                ]}
+              >
                 {billetera.emoji || "👛"} {billetera.nombre}
               </Text>
             </TouchableOpacity>
@@ -813,7 +898,9 @@ export default function ResumenStats({
         })}
       </ScrollView>
 
-      <Text style={[styles.labelSub, { color: "#ffffff" }]}>Período</Text>
+      <Text style={[styles.labelSub, { color: tema.textoSecundario }]}>
+        Período
+      </Text>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -824,6 +911,8 @@ export default function ResumenStats({
             !rangoPersonalizadoActivo && filtroFechaPreset === opcion.id;
           return (
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               key={opcion.id}
               style={[
                 styles.chipBilletera,
@@ -834,7 +923,18 @@ export default function ResumenStats({
               ]}
               onPress={() => seleccionarPeriodo(opcion.id)}
             >
-              <Text style={styles.textoChipBilletera}>{opcion.etiqueta}</Text>
+              <Text
+                style={[
+                  styles.textoChipBilletera,
+                  {
+                    color: activo
+                      ? tema.textoSobrePrimario
+                      : tema.textoPrincipal,
+                  },
+                ]}
+              >
+                {opcion.etiqueta}
+              </Text>
             </TouchableOpacity>
           );
         })}
@@ -847,27 +947,35 @@ export default function ResumenStats({
           { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
         ]}
       >
-        <Text style={[styles.labelSub, { color: "#ffffff" }]}>
+        <Text style={[styles.labelSub, { color: tema.textoSecundario }]}>
           Rango personalizado (opcional)
         </Text>
         <View style={styles.filaFechas}>
           <TouchableOpacity
+            activeOpacity={0.75}
+            onPressIn={darFeedbackSeleccion}
             style={styles.botonFecha}
             onPress={() => abrirPicker("inicio")}
           >
-            <Text style={[styles.labelSub, { color: "#ffffff" }]}>DESDE</Text>
+            <Text style={[styles.labelSub, { color: tema.textoSecundario }]}>
+              DESDE
+            </Text>
             <Text style={[styles.textoFecha, { color: tema.primario }]}>
               {formatearFecha(fechaInicio)}
             </Text>
           </TouchableOpacity>
 
-          <Text style={{ color: "#ffffff", fontSize: 20 }}>-</Text>
+          <Text style={{ color: tema.textoSecundario, fontSize: 20 }}>-</Text>
 
           <TouchableOpacity
+            activeOpacity={0.75}
+            onPressIn={darFeedbackSeleccion}
             style={styles.botonFecha}
             onPress={() => abrirPicker("fin")}
           >
-            <Text style={[styles.labelSub, { color: "#ffffff" }]}>HASTA</Text>
+            <Text style={[styles.labelSub, { color: tema.textoSecundario }]}>
+              HASTA
+            </Text>
             <Text style={[styles.textoFecha, { color: tema.primario }]}>
               {formatearFecha(fechaFin)}
             </Text>
@@ -892,16 +1000,34 @@ export default function ResumenStats({
         ]}
       >
         <View style={styles.encabezadoGrafico}>
-          <Text style={[styles.subtitulo, styles.tituloGrafico, { color: "#ffffff" }]}>
+          <Text
+            style={[
+              styles.subtitulo,
+              styles.tituloGrafico,
+              { color: tema.textoPrincipal },
+            ]}
+          >
             Resumen del gráfico
           </Text>
           <TouchableOpacity
+            activeOpacity={0.75}
+            onPressIn={darFeedbackSeleccion}
             accessibilityLabel="Abrir filtros avanzados"
             accessibilityRole="button"
-            style={[styles.botonFiltros, { backgroundColor: tema.inputBg }]}
+            style={[
+              styles.botonFiltros,
+              {
+                backgroundColor: tema.inputBg,
+                borderColor: tema.bordeColor,
+              },
+            ]}
             onPress={abrirFiltrosAvanzados}
           >
-            <Text style={styles.puntosFiltros}>⋮</Text>
+            <Text
+              style={[styles.puntosFiltros, { color: tema.textoPrincipal }]}
+            >
+              ⋮
+            </Text>
             {filtrosActivos && <View style={styles.insigniaFiltro} />}
           </TouchableOpacity>
         </View>
@@ -922,15 +1048,37 @@ export default function ResumenStats({
                     borderColor: activo ? tema.primario : tema.bordeColor,
                   },
                 ]}
-                onPress={() => setTipoGrafico(opcion.id)}
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
+                onPress={() => {
+                  if (tipoGrafico === opcion.id) return;
+                  opacidadGrafico.setValue(0.3);
+                  setTipoGrafico(opcion.id);
+                  Animated.timing(opacidadGrafico, {
+                    toValue: 1,
+                    duration: 180,
+                    useNativeDriver: true,
+                  }).start();
+                }}
               >
-                <Text style={styles.textoChipBilletera}>{opcion.etiqueta}</Text>
+                <Text
+                  style={[
+                    styles.textoChipBilletera,
+                    {
+                      color: activo
+                        ? tema.textoSobrePrimario
+                        : tema.textoPrincipal,
+                    },
+                  ]}
+                >
+                  {opcion.etiqueta}
+                </Text>
               </TouchableOpacity>
             );
           })}
         </ScrollView>
-        <View
-          style={styles.graficoContainer}
+        <Animated.View
+          style={[styles.graficoContainer, { opacity: opacidadGrafico }]}
           onLayout={(evento) => {
             const ancho = evento.nativeEvent.layout.width;
             if (ancho > 0 && ancho !== anchoContenedorGrafico) {
@@ -940,14 +1088,31 @@ export default function ResumenStats({
         >
           {!hayDatosParaGrafico ? (
             <View style={styles.estadoVacioGrafico}>
-              <Text style={[styles.textoVacioTitulo, { color: "#ffffff" }]}>
+              <Text
+                style={[
+                  styles.textoVacioTitulo,
+                  { color: tema.textoPrincipal },
+                ]}
+              >
                 Sin movimientos para este filtro
               </Text>
               <TouchableOpacity
-                style={[styles.botonRestablecer, { backgroundColor: tema.primario }]}
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
+                style={[
+                  styles.botonRestablecer,
+                  { backgroundColor: tema.primario },
+                ]}
                 onPress={restablecerFiltros}
               >
-                <Text style={styles.textoBotonRestablecer}>Limpiar filtros</Text>
+                <Text
+                  style={[
+                    styles.textoBotonRestablecer,
+                    { color: tema.textoSobrePrimario },
+                  ]}
+                >
+                  Limpiar filtros
+                </Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -965,12 +1130,26 @@ export default function ResumenStats({
                               { backgroundColor: datosGrafico[index].color },
                             ]}
                           />
-                          <Text style={[styles.catNombre, { color: "#ffffff" }]}>
+                          <Text
+                            style={[
+                              styles.catNombre,
+                              { color: tema.textoPrincipal },
+                            ]}
+                          >
                             {categoria.categoria}
                           </Text>
                         </View>
-                        <Text style={[styles.catMonto, { color: "#ffffff" }]}>
-                          S/ {categoria.monto.toFixed(2)} · {categoria.porcentaje}%
+                        <Text
+                          style={[
+                            styles.catMonto,
+                            {
+                              color: tema.textoSecundario,
+                              fontVariant: ["tabular-nums"],
+                            },
+                          ]}
+                        >
+                          S/ {categoria.monto.toFixed(2)} ·{" "}
+                          {categoria.porcentaje}%
                         </Text>
                       </View>
                     </View>
@@ -979,7 +1158,7 @@ export default function ResumenStats({
               )}
             </>
           )}
-        </View>
+        </Animated.View>
       </View>
 
       <Modal
@@ -996,21 +1175,36 @@ export default function ResumenStats({
             ]}
           >
             <View style={styles.encabezadoModal}>
-              <Text style={[styles.subtitulo, { color: "#ffffff" }]}>
+              <Text style={[styles.subtitulo, { color: tema.textoPrincipal }]}>
                 Filtrado avanzado
               </Text>
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 accessibilityLabel="Cerrar filtros avanzados"
                 onPress={() => setFiltrosAbiertos(false)}
               >
-                <Text style={styles.botonCerrarModal}>×</Text>
+                <Text
+                  style={[
+                    styles.botonCerrarModal,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
+                  ×
+                </Text>
               </TouchableOpacity>
             </View>
             <ScrollView
               style={styles.contenidoModal}
               showsVerticalScrollIndicator={false}
             >
-              <Text style={[styles.labelSub, styles.tituloSeccionFiltro, { color: "#ffffff" }]}>
+              <Text
+                style={[
+                  styles.labelSub,
+                  styles.tituloSeccionFiltro,
+                  { color: tema.textoPrincipal },
+                ]}
+              >
                 Tipos de movimiento
               </Text>
               <View style={styles.filaChips}>
@@ -1018,28 +1212,49 @@ export default function ResumenStats({
                   const activo = tipoCategoriasBorrador === opcion.id;
                   return (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       key={opcion.id}
                       style={[
                         styles.chipBilletera,
                         {
-                          backgroundColor: activo ? tema.primario : tema.inputBg,
+                          backgroundColor: activo
+                            ? tema.primario
+                            : tema.inputBg,
                           borderColor: activo ? tema.primario : tema.bordeColor,
                         },
                       ]}
                       onPress={() => setTipoCategoriasBorrador(opcion.id)}
                     >
-                      <Text style={styles.textoChipBilletera}>
+                      <Text
+                        style={[
+                          styles.textoChipBilletera,
+                          {
+                            color: activo
+                              ? tema.textoSobrePrimario
+                              : tema.textoPrincipal,
+                          },
+                        ]}
+                      >
                         {opcion.etiqueta}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
-              <Text style={[styles.labelSub, styles.tituloSeccionFiltro, { color: "#ffffff" }]}>
+              <Text
+                style={[
+                  styles.labelSub,
+                  styles.tituloSeccionFiltro,
+                  { color: tema.textoPrincipal },
+                ]}
+              >
                 Categorías
               </Text>
               <View style={styles.filaChips}>
                 <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPressIn={darFeedbackSeleccion}
                   style={[
                     styles.chipBilletera,
                     {
@@ -1055,17 +1270,33 @@ export default function ResumenStats({
                   ]}
                   onPress={() => setCategoriasBorrador([])}
                 >
-                  <Text style={styles.textoChipBilletera}>Todas</Text>
+                  <Text
+                    style={[
+                      styles.textoChipBilletera,
+                      {
+                        color:
+                          categoriasBorrador.length === 0
+                            ? tema.textoSobrePrimario
+                            : tema.textoPrincipal,
+                      },
+                    ]}
+                  >
+                    Todas
+                  </Text>
                 </TouchableOpacity>
                 {categoriasDisponibles.map((categoria) => {
                   const activa = categoriasBorrador.includes(categoria);
                   return (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       key={categoria}
                       style={[
                         styles.chipBilletera,
                         {
-                          backgroundColor: activa ? tema.primario : tema.inputBg,
+                          backgroundColor: activa
+                            ? tema.primario
+                            : tema.inputBg,
                           borderColor: activa ? tema.primario : tema.bordeColor,
                         },
                       ]}
@@ -1077,7 +1308,18 @@ export default function ResumenStats({
                         )
                       }
                     >
-                      <Text style={styles.textoChipBilletera}>{categoria}</Text>
+                      <Text
+                        style={[
+                          styles.textoChipBilletera,
+                          {
+                            color: activa
+                              ? tema.textoSobrePrimario
+                              : tema.textoPrincipal,
+                          },
+                        ]}
+                      >
+                        {categoria}
+                      </Text>
                     </TouchableOpacity>
                   );
                 })}
@@ -1085,18 +1327,38 @@ export default function ResumenStats({
             </ScrollView>
             <View style={styles.accionesModal}>
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[styles.botonModal, { backgroundColor: tema.inputBg }]}
                 onPress={limpiarFiltrosAvanzados}
               >
-                <Text style={styles.textoBotonRestablecer}>Limpiar</Text>
+                <Text
+                  style={[
+                    styles.textoBotonRestablecer,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
+                  Limpiar
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[styles.botonModal, { backgroundColor: tema.inputBg }]}
                 onPress={() => setFiltrosAbiertos(false)}
               >
-                <Text style={styles.textoBotonRestablecer}>Cerrar</Text>
+                <Text
+                  style={[
+                    styles.textoBotonRestablecer,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
+                  Cerrar
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[styles.botonModal, { backgroundColor: tema.primario }]}
                 onPress={() => {
                   setTipoCategorias(tipoCategoriasBorrador);
@@ -1104,19 +1366,36 @@ export default function ResumenStats({
                   setFiltrosAbiertos(false);
                 }}
               >
-                <Text style={styles.textoBotonRestablecer}>Aplicar</Text>
+                <Text
+                  style={[
+                    styles.textoBotonRestablecer,
+                    { color: tema.textoSobrePrimario },
+                  ]}
+                >
+                  Aplicar
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
     </ScrollView>
+    <AlertaTemada
+      visible={alertaTemada !== null}
+      titulo={alertaTemada?.titulo || ""}
+      mensaje={alertaTemada?.mensaje || ""}
+      tipo={alertaTemada?.tipo}
+      botones={alertaTemada?.botones || []}
+      tema={tema}
+      onCerrar={() => setAlertaTemada(null)}
+    />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 16 },
-  titulo: { fontSize: 22, fontWeight: "bold", marginBottom: 12, marginTop: 10 },
+  titulo: { fontSize: 22, fontWeight: "700", marginBottom: 14, marginTop: 10 },
   filtroBilleteras: {
     alignItems: "center",
     paddingBottom: 12,
@@ -1128,14 +1407,24 @@ const styles = StyleSheet.create({
   },
   chipBilletera: {
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 9,
     marginRight: 8,
   },
-  textoChipBilletera: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
-  subtitulo: { fontSize: 16, fontWeight: "bold", marginBottom: 14 },
-  card: { padding: 16, borderRadius: 16, borderWidth: 1, marginBottom: 16 },
+  textoChipBilletera: { fontSize: 13, fontWeight: "600" },
+  subtitulo: { fontSize: 16, fontWeight: "700", marginBottom: 14 },
+  card: {
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 16,
+    elevation: 2,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+  },
   encabezadoGrafico: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1147,6 +1436,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1174,7 +1464,7 @@ const styles = StyleSheet.create({
     maxHeight: "85%",
     alignSelf: "center",
     borderWidth: 1,
-    borderRadius: 18,
+    borderRadius: 16,
     padding: 18,
   },
   encabezadoModal: {
@@ -1196,7 +1486,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 8,
     paddingVertical: 11,
-    borderRadius: 10,
+    borderRadius: 12,
   },
   estadoVacioGrafico: {
     minHeight: 190,
@@ -1221,21 +1511,21 @@ const styles = StyleSheet.create({
   botonFecha: { alignItems: "center" },
   textoFecha: { fontSize: 16, fontWeight: "bold", marginTop: 2 },
 
-  textoVacioTitulo: { fontSize: 18, fontWeight: "bold", marginBottom: 6 },
+  textoVacioTitulo: { fontSize: 18, fontWeight: "700", marginBottom: 6 },
   botonRestablecer: {
     marginTop: 14,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: 10,
+    borderRadius: 999,
   },
   textoBotonRestablecer: {
     color: "#ffffff",
     fontSize: 14,
-    fontWeight: "bold",
+    fontWeight: "700",
   },
   chipGrafico: {
     borderWidth: 1,
-    borderRadius: 18,
+    borderRadius: 999,
     paddingHorizontal: 11,
     paddingVertical: 7,
     marginRight: 7,
@@ -1266,7 +1556,8 @@ const styles = StyleSheet.create({
   donaMontoTotal: {
     color: "#ffffff",
     fontSize: 13,
-    fontWeight: "bold",
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
     marginTop: 2,
   },
   catItem: { marginBottom: 12 },
@@ -1284,5 +1575,5 @@ const styles = StyleSheet.create({
   },
   leyendaColor: { width: 10, height: 10, borderRadius: 5, marginRight: 8 },
   catNombre: { fontSize: 14, fontWeight: "500" },
-  catMonto: { fontSize: 13, color: "#94a3b8" },
+  catMonto: { fontSize: 13, fontWeight: "600" },
 });

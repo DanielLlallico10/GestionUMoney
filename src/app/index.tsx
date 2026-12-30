@@ -1,9 +1,12 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { useEffect, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFocusEffect } from "expo-router";
 import {
-  Alert,
+  Animated,
   Image,
   Modal,
+  Platform,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -12,48 +15,77 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../supabase";
+import AlertaTemada, {
+  type AlertaTemadaBoton,
+  type AlertaTemadaTipo,
+} from "../components/AlertaTemada";
 import LoginScreen from "../components/LoginScreen";
 import { useDailyMovementReminder } from "../hooks/use-daily-movement-reminder";
 import ResumenStats from "./resumen";
 
-// Colores para la app, con sus variantes de fondo, header, card y borde
+const darFeedbackSeleccion = () => {
+  if (Platform.OS !== "web") {
+    void Haptics.selectionAsync();
+  }
+};
+
+const darFeedbackImpactoMedio = () => {
+  if (Platform.OS !== "web") {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  }
+};
+
+const consultarTransaccionesRecientes = () =>
+  supabase
+    .from("transacciones")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+
+type BotonAlertaNativa = {
+  text?: string;
+  style?: "default" | "cancel" | "destructive";
+  onPress?: () => void;
+};
+
 const TEMAS = {
-  morado: {
-    nombre: "Morado",
-    primario: "#8b5cf6",
-    fondoHeader: "#7c3aed",
-    fondoApp: "#0f172a",
-    cardBg: "#1e293b",
-    inputBg: "#0f172a",
-    bordeColor: "#4c1d95",
+  obsidian: {
+    nombre: "Obsidian Pro",
+    primario: "#6366F1",
+    fondoHeader: "#131A26",
+    fondoApp: "#0B0F17",
+    cardBg: "#131A26",
+    inputBg: "#1B2433",
+    bordeColor: "rgba(255,255,255,0.08)",
+    textoPrincipal: "#F8FAFC",
+    textoSecundario: "#94A3B8",
+    textoSobrePrimario: "#FFFFFF",
   },
-  verde: {
-    nombre: "Verde",
+  emerald: {
+    nombre: "Emerald Vault",
     primario: "#10b981",
-    fondoHeader: "#059669",
-    fondoApp: "#064e3b",
-    cardBg: "#065f46",
-    inputBg: "#022c22",
-    bordeColor: "#047857",
+    fondoHeader: "#0F2420",
+    fondoApp: "#081412",
+    cardBg: "#0F2420",
+    inputBg: "#15302B",
+    bordeColor: "rgba(16,185,129,0.16)",
+    textoPrincipal: "#ECFDF5",
+    textoSecundario: "#94B8B0",
+    textoSobrePrimario: "#081412",
   },
-  gris: {
-    nombre: "Gris",
-    primario: "#64748b",
-    fondoHeader: "#475569",
-    fondoApp: "#0f172a",
-    cardBg: "#1e293b",
-    inputBg: "#0f172a",
-    bordeColor: "#334155",
-  },
-  amarillo: {
-    nombre: "Amarillo",
-    primario: "#f59e0b",
-    fondoHeader: "#d97706",
-    fondoApp: "#1c1917",
-    cardBg: "#292524",
-    inputBg: "#1c1917",
-    bordeColor: "#78350f",
+  light: {
+    nombre: "Clean Light",
+    primario: "#4F46E5",
+    fondoHeader: "#FFFFFF",
+    fondoApp: "#F4F6F9",
+    cardBg: "#FFFFFF",
+    inputBg: "#F1F5F9",
+    bordeColor: "#E2E8F0",
+    textoPrincipal: "#0F172A",
+    textoSecundario: "#64748B",
+    textoSobrePrimario: "#FFFFFF",
   },
 };
 
@@ -191,6 +223,7 @@ const AnilloProgreso = ({
 export default function HomeScreen() {
   const [sesion, setSesion] = useState<any>(null);
   const [cargandoSesion, setCargandoSesion] = useState(true);
+  const insets = useSafeAreaInsets();
 
   useDailyMovementReminder(Boolean(sesion));
 
@@ -223,6 +256,8 @@ export default function HomeScreen() {
   }, []);
 
   const [transacciones, setTransacciones] = useState<any[]>([]);
+  const transaccionesCargadas = useRef(false);
+  const [limiteVisible, setLimiteVisible] = useState(30);
 
   const [concepto, setConcepto] = useState("");
   const [monto, setMonto] = useState("");
@@ -238,9 +273,9 @@ export default function HomeScreen() {
   const [filtrandoPorFecha, setFiltrandoPorFecha] = useState(false);
   const [modalFiltrosVisible, setModalFiltrosVisible] = useState(false);
   const [filtroTexto, setFiltroTexto] = useState("");
-  const [filtroTipo, setFiltroTipo] = useState<
-    "todos" | "ingreso" | "gasto"
-  >("todos");
+  const [filtroTipo, setFiltroTipo] = useState<"todos" | "ingreso" | "gasto">(
+    "todos",
+  );
   const [mostrarInfoFiltros, setMostrarInfoFiltros] = useState(true);
   const [filtroCategorias, setFiltroCategorias] = useState<string[]>([]);
   const [filtroFechaPreset, setFiltroFechaPreset] = useState<
@@ -251,12 +286,16 @@ export default function HomeScreen() {
 
   // Navegación inferior entre Home, Resumen y Ahorros
   const [tabActiva, setTabActiva] = useState(0);
+  const tabTransition = useRef(new Animated.Value(1)).current;
+  const previousTab = useRef(tabActiva);
 
   // Modal central tipo globo para el botón (+)
   const [modalMasVisible, setModalMasVisible] = useState(false);
 
   // Meta de ahorro
   const [metaAhorro, setMetaAhorro] = useState<number>(100);
+  const [chanchitoBounceCount, setChanchitoBounceCount] = useState(0);
+  const chanchitoScale = useRef(new Animated.Value(1)).current;
   const [modalMetaVisible, setModalMetaVisible] = useState(false);
   const [nuevaMetaInput, setNuevaMetaInput] = useState("");
   const [comentarioMetaAhorro, setComentarioMetaAhorro] = useState("");
@@ -272,8 +311,9 @@ export default function HomeScreen() {
     null,
   );
   const [modalBilleteraVisible, setModalBilleteraVisible] = useState(false);
-  const [billeteraSeleccionada, setBilleteraSeleccionada] =
-    useState<any | null>(null);
+  const [billeteraSeleccionada, setBilleteraSeleccionada] = useState<
+    any | null
+  >(null);
   const [modalOpcionesBilleteraVisible, setModalOpcionesBilleteraVisible] =
     useState(false);
   const [nuevaBilleteraNombre, setNuevaBilleteraNombre] = useState("");
@@ -286,9 +326,15 @@ export default function HomeScreen() {
   // Guarda temporalmente la meta completada seleccionada para extraer
   const [metaParaExtraer, setMetaParaExtraer] = useState<any>(null);
 
-  const [temaActual, setTemaActual] = useState<keyof typeof TEMAS>("morado");
+  const [temaActual, setTemaActual] = useState<keyof typeof TEMAS>("obsidian");
   const [modalColoresVisible, setModalColoresVisible] = useState(false);
   const [modalPerfilVisible, setModalPerfilVisible] = useState(false);
+  const [alertaTemada, setAlertaTemada] = useState<{
+    titulo: string;
+    mensaje: string;
+    tipo: AlertaTemadaTipo;
+    botones: AlertaTemadaBoton[];
+  } | null>(null);
 
   // Finalidad del ahorro en curso (ej. "Ahorros para Carro")
   const [finalidadAhorro, setFinalidadAhorro] = useState("");
@@ -298,7 +344,93 @@ export default function HomeScreen() {
   const [modalOpcionesAhorroVisible, setModalOpcionesAhorroVisible] =
     useState(false);
 
+  useEffect(() => {
+    if (previousTab.current === tabActiva) return;
+    previousTab.current = tabActiva;
+    tabTransition.setValue(0);
+    const animation = Animated.timing(tabTransition, {
+      toValue: 1,
+      duration: 200,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => {
+      animation.stop();
+      tabTransition.setValue(1);
+    };
+  }, [tabActiva, tabTransition]);
+
+  useEffect(() => {
+    if (chanchitoBounceCount === 0) return;
+    darFeedbackImpactoMedio();
+    chanchitoScale.setValue(1);
+    const animation = Animated.sequence([
+      Animated.timing(chanchitoScale, {
+        toValue: 1.06,
+        duration: 110,
+        useNativeDriver: true,
+      }),
+      Animated.spring(chanchitoScale, {
+        toValue: 1,
+        useNativeDriver: true,
+        speed: 20,
+        bounciness: 7,
+      }),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [chanchitoBounceCount, chanchitoScale]);
+
   const tema = TEMAS[temaActual];
+  const cambiarPestana = (pestana: number) => {
+    setLimiteVisible(30);
+    setTabActiva(pestana);
+  };
+  const cambiarBilleteraActiva = (billeteraId: number | null) => {
+    setLimiteVisible(30);
+    setBilleteraActivaId(billeteraId);
+  };
+  const mostrarAlerta = useCallback(
+    (
+      titulo: string,
+      mensaje = "",
+      botones?: BotonAlertaNativa[],
+      tipo?: AlertaTemadaTipo,
+    ) => {
+      const tipoInferido: AlertaTemadaTipo =
+        botones?.some((boton) => boton.style === "destructive")
+          ? "advertencia"
+          : /error|inválido|incompleto|insuficiente|no disponible|no se pudo|requerida|bloqueada/i.test(
+                titulo,
+              )
+            ? "error"
+            : "info";
+      setAlertaTemada({
+        titulo,
+        mensaje,
+        tipo: tipo || tipoInferido,
+        botones: (botones?.length ? botones : [{ text: "OK" }]).map(
+          (boton) => ({
+            texto: boton.text || "OK",
+            estilo: boton.style,
+            onPress: boton.onPress,
+          }),
+        ),
+      });
+    },
+    [],
+  );
+  const estiloTransicionPestana = {
+    opacity: tabTransition,
+    transform: [
+      {
+        translateY: tabTransition.interpolate({
+          inputRange: [0, 1],
+          outputRange: [8, 0],
+        }),
+      },
+    ],
+  };
   const opcionesTipoFiltro: {
     valor: "todos" | "ingreso" | "gasto";
     texto: string;
@@ -325,13 +457,33 @@ export default function HomeScreen() {
   ];
 
   async function obtenerTransacciones() {
-    const { data } = await supabase
-      .from("transacciones")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false });
+    const { data } = await consultarTransaccionesRecientes();
     setTransacciones(data || []);
+    transaccionesCargadas.current = true;
   }
+
+  useFocusEffect(
+    useCallback(() => {
+      setLimiteVisible(30);
+      if (!sesion || tabActiva !== 0 || !transaccionesCargadas.current) return;
+
+      let enfocado = true;
+      const tarea = requestIdleCallback(async () => {
+        const { data, error } = await consultarTransaccionesRecientes();
+        if (!enfocado) return;
+        if (error) {
+          mostrarAlerta("Error al actualizar transacciones", error.message);
+          return;
+        }
+        setTransacciones(data || []);
+      });
+
+      return () => {
+        enfocado = false;
+        cancelIdleCallback(tarea);
+      };
+    }, [mostrarAlerta, sesion, tabActiva]),
+  );
 
   async function obtenerBilleteras() {
     const { data, error } = await supabase
@@ -340,7 +492,7 @@ export default function HomeScreen() {
       .order("created_at", { ascending: true });
 
     if (error) {
-      Alert.alert("Error al cargar billeteras", error.message);
+      mostrarAlerta("Error al cargar billeteras", error.message);
       return;
     }
 
@@ -376,7 +528,7 @@ export default function HomeScreen() {
 
   const finalizarEliminacionBilletera = async (billetera: any) => {
     if (Number(billeteraActivaId) === Number(billetera.id)) {
-      setBilleteraActivaId(null);
+      cambiarBilleteraActiva(null);
     }
     setModalOpcionesBilleteraVisible(false);
     setBilleteraSeleccionada(null);
@@ -407,7 +559,7 @@ export default function HomeScreen() {
         .eq("id", billetera.id);
 
       if (error) {
-        Alert.alert("Error al eliminar billetera", error.message);
+        mostrarAlerta("Error al eliminar billetera", error.message);
         return;
       }
 
@@ -416,7 +568,7 @@ export default function HomeScreen() {
 
     if (cantidadMovimientos === 0) {
       setModalOpcionesBilleteraVisible(false);
-      Alert.alert(
+      mostrarAlerta(
         "Eliminar billetera",
         `¿Quieres eliminar la billetera ${billetera.nombre}?`,
         [
@@ -432,7 +584,7 @@ export default function HomeScreen() {
     }
 
     setModalOpcionesBilleteraVisible(false);
-    Alert.alert(
+    mostrarAlerta(
       "Billetera con movimientos",
       `Esta billetera tiene ${cantidadTransacciones} transacciones y ${cantidadMetas} metas (${cantidadMovimientos} registros en total). ¿Qué deseas hacer?`,
       [
@@ -444,7 +596,7 @@ export default function HomeScreen() {
                 item.es_principal && Number(item.id) !== Number(billetera.id),
             );
             if (!principal) {
-              Alert.alert(
+              mostrarAlerta(
                 "Billetera principal no disponible",
                 "No se encontró una billetera Principal para mover los movimientos.",
               );
@@ -456,7 +608,7 @@ export default function HomeScreen() {
               .update({ billetera_id: principal.id })
               .eq("billetera_id", billetera.id);
             if (errorTransacciones) {
-              Alert.alert(
+              mostrarAlerta(
                 "Error al mover transacciones",
                 errorTransacciones.message,
               );
@@ -468,7 +620,7 @@ export default function HomeScreen() {
               .update({ billetera_id: principal.id })
               .eq("billetera_id", billetera.id);
             if (errorAhorros) {
-              Alert.alert("Error al mover metas", errorAhorros.message);
+              mostrarAlerta("Error al mover metas", errorAhorros.message);
               return;
             }
 
@@ -484,7 +636,7 @@ export default function HomeScreen() {
               .delete()
               .eq("billetera_id", billetera.id);
             if (errorTransacciones) {
-              Alert.alert(
+              mostrarAlerta(
                 "Error al eliminar transacciones",
                 errorTransacciones.message,
               );
@@ -496,7 +648,7 @@ export default function HomeScreen() {
               .delete()
               .eq("billetera_id", billetera.id);
             if (errorAhorros) {
-              Alert.alert("Error al eliminar metas", errorAhorros.message);
+              mostrarAlerta("Error al eliminar metas", errorAhorros.message);
               return;
             }
 
@@ -514,12 +666,12 @@ export default function HomeScreen() {
     const color = nuevaBilleteraColor.trim();
 
     if (!nombre) {
-      Alert.alert("Nombre incompleto", "Ingresa un nombre para la billetera.");
+      mostrarAlerta("Nombre incompleto", "Ingresa un nombre para la billetera.");
       return;
     }
 
     if (color && !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color)) {
-      Alert.alert("Color inválido", "Usa un color hexadecimal como #8b5cf6.");
+      mostrarAlerta("Color inválido", "Usa un color hexadecimal como #8b5cf6.");
       return;
     }
 
@@ -530,7 +682,7 @@ export default function HomeScreen() {
         .eq("id", billeteraSeleccionada.id);
 
       if (error) {
-        Alert.alert("Error al renombrar billetera", error.message);
+        mostrarAlerta("Error al renombrar billetera", error.message);
         return;
       }
 
@@ -555,7 +707,7 @@ export default function HomeScreen() {
       .single();
 
     if (error) {
-      Alert.alert("Error al crear billetera", error.message);
+      mostrarAlerta("Error al crear billetera", error.message);
       return;
     }
 
@@ -564,7 +716,7 @@ export default function HomeScreen() {
     setNuevaBilleteraEmoji("👛");
     setNuevaBilleteraColor("");
     if (data?.id != null) {
-      setBilleteraActivaId(Number(data.id));
+      cambiarBilleteraActiva(Number(data.id));
     }
     await obtenerBilleteras();
   };
@@ -589,7 +741,7 @@ export default function HomeScreen() {
       .single();
 
     if (errorInsert) {
-      Alert.alert("Error", "No se pudo transferir el dinero a transacciones.");
+      mostrarAlerta("Error", "No se pudo transferir el dinero a transacciones.");
       return;
     }
 
@@ -603,7 +755,7 @@ export default function HomeScreen() {
         .from("transacciones")
         .delete()
         .eq("id", ingresoCreado.id);
-      Alert.alert(
+      mostrarAlerta(
         "Error",
         `No se pudo actualizar la meta completada: ${errorEliminar.message}${errorReversion ? `\nTampoco se pudo revertir el ingreso: ${errorReversion.message}` : ""}`,
       );
@@ -611,6 +763,7 @@ export default function HomeScreen() {
     }
 
     // Paso C: Limpiar estados y refrescar ambas listas
+    darFeedbackImpactoMedio();
     setMetaParaExtraer(null);
     setModalExtraerVisible(false);
     obtenerTransacciones();
@@ -624,9 +777,7 @@ export default function HomeScreen() {
           (transaccion) =>
             Number(transaccion.billetera_id) === billeteraActivaId,
         );
-  const ahorrosList = transacciones.filter(
-    (t) => t.categoria === "🐷 Ahorro",
-  );
+  const ahorrosList = transacciones.filter((t) => t.categoria === "🐷 Ahorro");
   const transaccionesInicio = transaccionesBilleteraActiva.filter(
     (t) =>
       !t.categoria ||
@@ -649,7 +800,7 @@ export default function HomeScreen() {
   const validarFinalidadMeta = () => {
     if (tituloMetaActivo.trim()) return true;
 
-    Alert.alert(
+    mostrarAlerta(
       "Finalidad requerida",
       "Define primero una finalidad para tu meta de ahorro.",
       [
@@ -701,7 +852,7 @@ export default function HomeScreen() {
   // Función para agregar una transacción (gasto o ingreso) con validaciones y guardado en Supabase
   const agregarTransaccion = async (tipo: "gasto" | "ingreso") => {
     if (!concepto || !monto) {
-      Alert.alert(
+      mostrarAlerta(
         "Campos incompletos",
         "Por favor llena el concepto y el monto.",
       );
@@ -710,12 +861,12 @@ export default function HomeScreen() {
 
     let montoNum = parseFloat(monto.replace(/,/g, ""));
     if (isNaN(montoNum) || montoNum <= 0) {
-      Alert.alert("Monto inválido", "Ingresa una cantidad numérica válida.");
+      mostrarAlerta("Monto inválido", "Ingresa una cantidad numérica válida.");
       return;
     }
 
     if (tipo === "gasto" && montoNum > totalBalance) {
-      Alert.alert(
+      mostrarAlerta(
         "Saldo insuficiente",
         "No puedes gastar más de lo que tienes en tu balance.",
       );
@@ -723,7 +874,7 @@ export default function HomeScreen() {
     }
 
     if (billeteraOperacionId === null) {
-      Alert.alert(
+      mostrarAlerta(
         "Billetera principal no disponible",
         "Crea una billetera para registrar movimientos desde la vista Todo.",
       );
@@ -758,10 +909,10 @@ export default function HomeScreen() {
       setMonto("");
       setCategoriaPersonalizada("");
       setModalMasVisible(false);
-      setTabActiva(0);
+      cambiarPestana(0);
       obtenerTransacciones();
     } else {
-      Alert.alert("Error", error.message);
+      mostrarAlerta("Error", error.message);
     }
   };
 
@@ -771,18 +922,18 @@ export default function HomeScreen() {
     if (!validarFinalidadMeta()) return;
 
     if (!monto) {
-      Alert.alert("Monto incompleto", "Ingresa cuánto deseas ahorrar.");
+      mostrarAlerta("Monto incompleto", "Ingresa cuánto deseas ahorrar.");
       return;
     }
 
     const montoNum = parseFloat(monto.replace(/,/g, ""));
     if (isNaN(montoNum) || montoNum <= 0) {
-      Alert.alert("Monto inválido", "Ingresa una cantidad válida.");
+      mostrarAlerta("Monto inválido", "Ingresa una cantidad válida.");
       return;
     }
 
     if (billeteraDepositoId === null) {
-      Alert.alert(
+      mostrarAlerta(
         "Billetera no disponible",
         "Selecciona una billetera para depositar al chanchito.",
       );
@@ -790,7 +941,7 @@ export default function HomeScreen() {
     }
 
     if (montoNum > balanceBilleteraDeposito) {
-      Alert.alert(
+      mostrarAlerta(
         "Saldo insuficiente",
         "El monto que quieres meter al chanchito es mayor al balance disponible de esa billetera.",
       );
@@ -808,7 +959,7 @@ export default function HomeScreen() {
       });
 
       if (error) {
-        Alert.alert(
+        mostrarAlerta(
           "No se pudo completar el depósito",
           `Verifica que hayas creado la tabla ahorros_main y la función SQL depositar_al_chanchito.\n\n${error.message}`,
         );
@@ -817,7 +968,8 @@ export default function HomeScreen() {
 
       setMonto("");
       setModalMasVisible(false);
-      setTabActiva(2);
+      cambiarPestana(2);
+      setChanchitoBounceCount((count) => count + 1);
 
       if (data?.completada) {
         setFinalidadAhorro("");
@@ -830,9 +982,11 @@ export default function HomeScreen() {
 
       if (data?.completada) {
         const sobrante = Number(data.sobrante || 0);
-        Alert.alert(
+        mostrarAlerta(
           "🎉 ¡LOGRASTE TU META!",
           `Se aplicaron S/ ${formatearMonto(Number(data.aplicado || 0))} a tu meta.${sobrante > 0 ? `\n\nSolo se tomó lo necesario para completar la meta. Los S/ ${formatearMonto(sobrante)} adicionales no fueron descontados.` : ""}\n\n¡Tu chanchito está listo para comenzar de nuevo!`,
+          undefined,
+          "exito",
         );
       }
     } finally {
@@ -843,7 +997,7 @@ export default function HomeScreen() {
   // Función para eliminar una transacción, con confirmación y manejo de errores
   const eliminarTransaccion = (item: any) => {
     const esIngreso = item.tipo === "ingreso";
-    Alert.alert(
+    mostrarAlerta(
       "Eliminar movimiento",
       `¿Deseas eliminar «${item.concepto}» por S/ ${formatearMonto(item.monto || 0)}? ${esIngreso ? "Al eliminar este ingreso, tu balance disminuirá." : "Al eliminar este gasto, el dinero volverá a tu balance disponible."}`,
       [
@@ -857,7 +1011,7 @@ export default function HomeScreen() {
               .delete()
               .eq("id", item.id);
             if (error) {
-              Alert.alert(
+              mostrarAlerta(
                 "Error",
                 `No se pudo eliminar el movimiento: ${error.message}`,
               );
@@ -872,13 +1026,14 @@ export default function HomeScreen() {
 
   // Función para eliminar un depósito de ahorro, con confirmación y manejo de errores
   const eliminarDepositoAhorro = async (item: any) => {
-    Alert.alert(
+    mostrarAlerta(
       "Retirar del Chanchito",
       `¿Deseas retirar S/ ${item.monto} y devolver el dinero a tu balance general?`,
       [
         { text: "Cancelar", style: "cancel" },
         {
           text: "Sí, retirar",
+          style: "destructive",
           onPress: async () => {
             await supabase.from("transacciones").delete().eq("id", item.id);
             obtenerTransacciones();
@@ -891,13 +1046,14 @@ export default function HomeScreen() {
   // Función para disolver todo el chanchito de ahorro, con confirmación y manejo de errores
   const disolverChanchito = () => {
     if (ahorrosList.length === 0) return;
-    Alert.alert(
+    mostrarAlerta(
       "Disolver Chanchito 🐷",
       "¿Estás seguro? Todo el dinero acumulado regresará a tu balance general disponible.",
       [
         { text: "Cancelar", style: "cancel" },
         {
           text: "Sí, disolver",
+          style: "destructive",
           onPress: async () => {
             const ahorrosPorBilletera = new Map<
               number | null,
@@ -931,7 +1087,7 @@ export default function HomeScreen() {
                 .select("id");
 
             if (errorIngreso) {
-              Alert.alert(
+              mostrarAlerta(
                 "Error",
                 `No se pudo devolver el ahorro al balance: ${errorIngreso.message}`,
               );
@@ -956,7 +1112,7 @@ export default function HomeScreen() {
                     .delete()
                     .in("id", idsIngresos)
                 : { error: null };
-              Alert.alert(
+              mostrarAlerta(
                 "Error",
                 `No se pudieron retirar los depósitos del chanchito: ${errorEliminar.message}${errorReversion ? `\nTampoco se pudo revertir el ingreso: ${errorReversion.message}` : ""}`,
               );
@@ -1035,6 +1191,7 @@ export default function HomeScreen() {
   ).sort((a, b) => a.localeCompare(b));
 
   const limpiarFiltros = () => {
+    setLimiteVisible(30);
     setFiltroTexto("");
     setFiltroTipo("todos");
     setMostrarInfoFiltros(true);
@@ -1067,8 +1224,7 @@ export default function HomeScreen() {
         String(item.categoria || "")
           .toLowerCase()
           .includes(textoFiltro);
-      const coincideTipo =
-        filtroTipo === "todos" || item.tipo === filtroTipo;
+      const coincideTipo = filtroTipo === "todos" || item.tipo === filtroTipo;
       const coincideInfo =
         item.tipo !== "info" ||
         (billeteraActivaId === null && mostrarInfoFiltros);
@@ -1113,7 +1269,11 @@ export default function HomeScreen() {
     },
   );
 
-  const transaccionesConSeccion = transaccionesFiltradasAvanzadas.map((i) => ({
+  const transaccionesVisibles = transaccionesFiltradasAvanzadas.slice(
+    0,
+    limiteVisible,
+  );
+  const transaccionesConSeccion = transaccionesVisibles.map((i) => ({
     ...i,
     seccionFecha: obtenerEtiquetaFecha(i.created_at),
   }));
@@ -1127,7 +1287,7 @@ export default function HomeScreen() {
       ? Math.min(Math.round((totalAhorrado / metaAhorro) * 100), 100)
       : 0;
   const cerrarSesion = async () => {
-    Alert.alert(
+    mostrarAlerta(
       "Cerrar Sesión",
       "¿Estás seguro de que deseas salir de tu cuenta?",
       [
@@ -1152,7 +1312,7 @@ export default function HomeScreen() {
           { backgroundColor: tema.fondoApp, justifyContent: "center" },
         ]}
       >
-        <Text style={{ color: "#ffffff", textAlign: "center" }}>
+        <Text style={{ color: tema.textoPrincipal, textAlign: "center" }}>
           Cargando sesión...
         </Text>
       </View>
@@ -1165,13 +1325,19 @@ export default function HomeScreen() {
   // Si hay sesión activa, mostrar la pantalla principal de la app
   return (
     <View style={[styles.container, { backgroundColor: tema.fondoApp }]}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar
+        barStyle={temaActual === "light" ? "dark-content" : "light-content"}
+      />
       <View style={styles.appHeader}>
         <View style={styles.appBrand}>
           <Text style={styles.appBrandIcon}>💰</Text>
-          <Text style={styles.appBrandName}>UMoney</Text>
+          <Text style={[styles.appBrandName, { color: tema.textoPrincipal }]}>
+            UMoney
+          </Text>
         </View>
         <TouchableOpacity
+          activeOpacity={0.75}
+          onPressIn={darFeedbackSeleccion}
           style={[
             styles.profileButton,
             { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
@@ -1186,21 +1352,39 @@ export default function HomeScreen() {
 
       {/* SECCIÓN 1: HOME (CUENTAS) */}
       {tabActiva === 0 && (
-        <View style={[styles.tabContent, { paddingBottom: 5 }]}>
+        <Animated.View
+          style={[
+            styles.tabContent,
+            { paddingBottom: 5 },
+            estiloTransicionPestana,
+          ]}
+        >
           <View
             style={[
               styles.header,
-              { backgroundColor: tema.fondoHeader, marginBottom: 8 },
+              {
+                backgroundColor: tema.fondoHeader,
+                borderColor: tema.bordeColor,
+                marginBottom: 8,
+              },
             ]}
           >
             <View style={styles.headerTopRow}>
-              <Text style={styles.subTitle}>Balance actual</Text>
+              <Text style={[styles.subTitle, { color: tema.textoSecundario }]}>
+                Balance actual
+              </Text>
             </View>
             <View style={styles.balanceRow}>
-              <Text style={styles.balanceAmount}>
+              <Text
+                style={[styles.balanceAmount, { color: tema.textoPrincipal }]}
+              >
                 {formatearMonto(totalBalance)}
               </Text>
-              <Text style={styles.currencyText}>PEN</Text>
+              <Text
+                style={[styles.currencyText, { color: tema.textoSecundario }]}
+              >
+                PEN
+              </Text>
             </View>
           </View>
 
@@ -1215,22 +1399,34 @@ export default function HomeScreen() {
               contentContainerStyle={styles.billeterasChips}
             >
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[
                   styles.billeteraChip,
                   {
                     backgroundColor:
-                      billeteraActivaId === null
-                        ? tema.primario
-                        : tema.cardBg,
+                      billeteraActivaId === null ? tema.primario : tema.cardBg,
                     borderColor:
                       billeteraActivaId === null
                         ? tema.primario
                         : tema.bordeColor,
                   },
                 ]}
-                onPress={() => setBilleteraActivaId(null)}
+                onPress={() => cambiarBilleteraActiva(null)}
               >
-                <Text style={styles.billeteraChipText}>🌐 Todo</Text>
+                <Text
+                  style={[
+                    styles.billeteraChipText,
+                    {
+                      color:
+                        billeteraActivaId === null
+                          ? tema.textoSobrePrimario
+                          : tema.textoPrincipal,
+                    },
+                  ]}
+                >
+                  🌐 Todo
+                </Text>
               </TouchableOpacity>
               {billeteras.map((billetera) => {
                 const billeteraId = Number(billetera.id);
@@ -1239,29 +1435,41 @@ export default function HomeScreen() {
 
                 return (
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     key={String(billetera.id)}
                     style={[
                       styles.billeteraChip,
                       {
-                        backgroundColor: activa
-                          ? colorBilletera
-                          : tema.cardBg,
-                        borderColor: activa
-                          ? colorBilletera
-                          : tema.bordeColor,
+                        backgroundColor: activa ? colorBilletera : tema.cardBg,
+                        borderColor: activa ? colorBilletera : tema.bordeColor,
                       },
                     ]}
-                    onPress={() => setBilleteraActivaId(billeteraId)}
+                    onPress={() => cambiarBilleteraActiva(billeteraId)}
                     delayLongPress={1500}
-                    onLongPress={() => abrirOpcionesBilletera(billetera)}
+                    onLongPress={() => {
+                      darFeedbackImpactoMedio();
+                      abrirOpcionesBilletera(billetera);
+                    }}
                   >
-                    <Text style={styles.billeteraChipText}>
+                    <Text
+                      style={[
+                        styles.billeteraChipText,
+                        {
+                          color: activa
+                            ? tema.textoSobrePrimario
+                            : tema.textoPrincipal,
+                        },
+                      ]}
+                    >
                       {billetera.emoji || "👛"} {billetera.nombre}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[
                   styles.billeteraChip,
                   {
@@ -1277,7 +1485,9 @@ export default function HomeScreen() {
                   setModalBilleteraVisible(true);
                 }}
               >
-                <Text style={[styles.billeteraChipText, { color: tema.primario }]}>
+                <Text
+                  style={[styles.billeteraChipText, { color: tema.primario }]}
+                >
                   + Nueva
                 </Text>
               </TouchableOpacity>
@@ -1285,13 +1495,20 @@ export default function HomeScreen() {
             <View style={styles.listContainer}>
               <View style={styles.listHeaderRow}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.sectionTitle}>
+                  <Text
+                    style={[
+                      styles.sectionTitle,
+                      { color: tema.textoPrincipal },
+                    ]}
+                  >
                     {filtrandoPorFecha && fechaSeleccionada
                       ? `Registros de ${obtenerEtiquetaFecha(fechaSeleccionada)}`
                       : "Historial Reciente"}
                   </Text>
                   {cantidadFiltrosActivos > 0 && (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       onPress={limpiarFiltros}
                       style={{ alignSelf: "flex-start", marginTop: 4 }}
                     >
@@ -1310,30 +1527,51 @@ export default function HomeScreen() {
 
                 <View style={styles.calendarButtonsRow}>
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     style={[
                       styles.calendarButton,
-                      { backgroundColor: tema.fondoHeader },
+                      { backgroundColor: tema.primario },
                     ]}
                     onPress={() => setMostrarCalendario(true)}
                   >
-                    <Text style={styles.calendarButtonText}>📅 Fecha</Text>
+                    <Text
+                      style={[
+                        styles.calendarButtonText,
+                        { color: tema.textoSobrePrimario },
+                      ]}
+                    >
+                      📅 Fecha
+                    </Text>
                   </TouchableOpacity>
                   {filtrandoPorFecha && (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       style={styles.clearFilterButton}
-                      onPress={() => setFiltrandoPorFecha(false)}
+                      onPress={() => {
+                        setLimiteVisible(30);
+                        setFiltrandoPorFecha(false);
+                      }}
                     >
                       <Text style={styles.clearFilterText}>Ver Todo</Text>
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     style={[
                       styles.calendarButton,
-                      { backgroundColor: tema.fondoHeader, marginLeft: 6 },
+                      { backgroundColor: tema.primario, marginLeft: 6 },
                     ]}
                     onPress={() => setModalFiltrosVisible(true)}
                   >
-                    <Text style={styles.calendarButtonText}>
+                    <Text
+                      style={[
+                        styles.calendarButtonText,
+                        { color: tema.textoSobrePrimario },
+                      ]}
+                    >
                       🔎 Buscar
                       {cantidadFiltrosActivos > 0
                         ? ` (${cantidadFiltrosActivos})`
@@ -1351,6 +1589,7 @@ export default function HomeScreen() {
                   onChange={(e, d) => {
                     setMostrarCalendario(false);
                     if (d) {
+                      setLimiteVisible(30);
                       setFechaSeleccionada(d);
                       setFiltrandoPorFecha(true);
                     }
@@ -1370,7 +1609,9 @@ export default function HomeScreen() {
                     },
                   ]}
                 >
-                  <Text style={styles.emptyText}>
+                  <Text
+                    style={[styles.emptyText, { color: tema.textoSecundario }]}
+                  >
                     {transaccionesBilleteraActiva.length > 0 &&
                     (cantidadFiltrosActivos > 0 || filtrandoPorFecha)
                       ? "No se encontraron movimientos con estos filtros"
@@ -1379,6 +1620,8 @@ export default function HomeScreen() {
                   {transaccionesBilleteraActiva.length > 0 &&
                   (cantidadFiltrosActivos > 0 || filtrandoPorFecha) ? (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       style={[
                         styles.cerrarGloboBtn,
                         { backgroundColor: tema.inputBg, marginTop: 0 },
@@ -1397,142 +1640,192 @@ export default function HomeScreen() {
                   )}
                 </View>
               ) : (
-                transaccionesConSeccion.map((item, index) => {
-                  const esInformativa = item.tipo === "info";
-                  const esIngreso = item.tipo === "ingreso";
-                  const montoFormateado = formatearMonto(item.monto || 0);
-                  const mostrarEncabezado =
-                    !filtrandoPorFecha &&
-                    (index === 0 ||
-                      transaccionesConSeccion[index - 1].seccionFecha !==
-                        item.seccionFecha);
-                  const partesCat = item.categoria
-                    ? item.categoria.split(" ")
-                    : ["📌", "General"];
+                <>
+                  {transaccionesConSeccion.map((item, index) => {
+                    const esInformativa = item.tipo === "info";
+                    const esIngreso = item.tipo === "ingreso";
+                    const montoFormateado = formatearMonto(item.monto || 0);
+                    const mostrarEncabezado =
+                      !filtrandoPorFecha &&
+                      (index === 0 ||
+                        transaccionesConSeccion[index - 1].seccionFecha !==
+                          item.seccionFecha);
+                    const partesCat = item.categoria
+                      ? item.categoria.split(" ")
+                      : ["📌", "General"];
 
-                  return (
-                    <View key={item.id?.toString() || index}>
-                      {mostrarEncabezado && (
-                        <Text
-                          style={[
-                            styles.dateHeaderLabel,
-                            { color: tema.primario },
-                          ]}
-                        >
-                          {item.seccionFecha}
-                        </Text>
-                      )}
-                      <View
-                        style={[
-                          styles.transactionCard,
-                          {
-                            backgroundColor: esInformativa
-                              ? tema.inputBg
-                              : tema.cardBg,
-                            borderWidth: esInformativa ? 1 : 0,
-                            borderColor: esInformativa
-                              ? tema.primario
-                              : "transparent",
-                          },
-                        ]}
-                      >
-                        <View style={styles.transactionLeft}>
-                          <View
+                    return (
+                      <View key={item.id?.toString() || index}>
+                        {mostrarEncabezado && (
+                          <Text
                             style={[
-                              styles.categoryIconContainer,
-                              {
-                                backgroundColor: esInformativa
-                                  ? tema.bordeColor
-                                  : tema.inputBg,
-                              },
+                              styles.dateHeaderLabel,
+                              { color: tema.primario },
                             ]}
                           >
-                            <Text style={styles.categoryEmoji}>
-                              {partesCat[0]}
-                            </Text>
-                          </View>
-                          <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={styles.itemConcepto}>
-                              {item.concepto}
-                            </Text>
-                            <Text style={styles.itemCategoria}>
-                              {esInformativa
-                                ? "Meta lograda"
-                                : partesCat.slice(1).join(" ")}
-                            </Text>
-                            <Text style={{ color: "#64748b", fontSize: 11 }}>
-                              {formatearHora(item.created_at || item.fecha)}
-                            </Text>
-                          </View>
-                        </View>
-                        <View style={styles.montoYAcciones}>
-                          {esInformativa ? (
-                            <Text
-                              style={{
-                                color: "#fbbf24",
-                                fontSize: 13,
-                                fontWeight: "600",
-                                textAlign: "right",
-                              }}
-                            >
-                              Meta: S/ {montoFormateado}
-                            </Text>
-                          ) : (
-                            <Text
+                            {item.seccionFecha}
+                          </Text>
+                        )}
+                        <View
+                          style={[
+                            styles.transactionCard,
+                            {
+                              backgroundColor: esInformativa
+                                ? tema.inputBg
+                                : tema.cardBg,
+                              borderWidth: 1,
+                              borderColor: esInformativa
+                                ? tema.primario
+                                : tema.bordeColor,
+                            },
+                          ]}
+                        >
+                          <View style={styles.transactionLeft}>
+                            <View
                               style={[
-                                styles.itemMonto,
+                                styles.categoryIconContainer,
                                 {
-                                  color: esIngreso
-                                    ? "#22c55e"
-                                    : "#f43f5e",
+                                  backgroundColor: esInformativa
+                                    ? tema.bordeColor
+                                    : tema.inputBg,
                                 },
                               ]}
                             >
-                              {esIngreso
-                                ? `+ S/ ${montoFormateado}`
-                                : `- S/ ${montoFormateado}`}
-                            </Text>
-                          )}
-                          {!esInformativa &&
-                            !CATEGORIAS_PROTEGIDAS.includes(item.categoria) && (
-                            <TouchableOpacity
-                              onPress={() => eliminarTransaccion(item)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Opciones para ${item.concepto}`}
-                              hitSlop={{
-                                top: 8,
-                                bottom: 8,
-                                left: 8,
-                                right: 8,
-                              }}
-                            >
-                              <Text style={styles.threeDots}>⋮</Text>
-                            </TouchableOpacity>
-                          )}
+                              <Text style={styles.categoryEmoji}>
+                                {partesCat[0]}
+                              </Text>
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text
+                                style={[
+                                  styles.itemConcepto,
+                                  { color: tema.textoPrincipal },
+                                ]}
+                              >
+                                {item.concepto}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.itemCategoria,
+                                  { color: tema.textoSecundario },
+                                ]}
+                              >
+                                {esInformativa
+                                  ? "Meta lograda"
+                                  : partesCat.slice(1).join(" ")}
+                              </Text>
+                              <Text
+                                style={{
+                                  color: tema.textoSecundario,
+                                  fontSize: 11,
+                                }}
+                              >
+                                {formatearHora(item.created_at || item.fecha)}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={styles.montoYAcciones}>
+                            {esInformativa ? (
+                              <Text
+                                style={{
+                                  color: "#fbbf24",
+                                  fontSize: 13,
+                                  fontWeight: "600",
+                                  textAlign: "right",
+                                  fontVariant: ["tabular-nums"],
+                                }}
+                              >
+                                Meta: S/ {montoFormateado}
+                              </Text>
+                            ) : (
+                              <Text
+                                style={[
+                                  styles.itemMonto,
+                                  {
+                                    color: esIngreso ? "#10B981" : "#EF4444",
+                                  },
+                                ]}
+                              >
+                                {esIngreso
+                                  ? `+ S/ ${montoFormateado}`
+                                  : `- S/ ${montoFormateado}`}
+                              </Text>
+                            )}
+                            {!esInformativa &&
+                              !CATEGORIAS_PROTEGIDAS.includes(
+                                item.categoria,
+                              ) && (
+                                <TouchableOpacity
+                                  activeOpacity={0.75}
+                                  onPressIn={darFeedbackSeleccion}
+                                  onPress={() => eliminarTransaccion(item)}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Opciones para ${item.concepto}`}
+                                  hitSlop={{
+                                    top: 8,
+                                    bottom: 8,
+                                    left: 8,
+                                    right: 8,
+                                  }}
+                                >
+                                  <Text style={styles.threeDots}>⋮</Text>
+                                </TouchableOpacity>
+                              )}
+                          </View>
                         </View>
                       </View>
-                    </View>
-                  );
-                })
+                    );
+                  })}
+                  {transaccionesFiltradasAvanzadas.length > limiteVisible && (
+                    <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
+                      onPress={() =>
+                        setLimiteVisible((limiteActual) => limiteActual + 30)
+                      }
+                      style={[
+                        styles.botonCargarMas,
+                        {
+                          backgroundColor: tema.inputBg,
+                          borderColor: tema.bordeColor,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.textoBotonCargarMas,
+                          { color: tema.primario },
+                        ]}
+                      >
+                        Cargar más movimientos
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </>
               )}
             </View>
           </ScrollView>
-        </View>
+        </Animated.View>
       )}
 
       {/* 📊 TAB 1: RESUMEN Y ESTADÍSTICAS */}
-      <View style={{ flex: 1, display: tabActiva === 1 ? "flex" : "none" }}>
+      <Animated.View
+        style={[
+          { flex: 1, display: tabActiva === 1 ? "flex" : "none" },
+          estiloTransicionPestana,
+        ]}
+      >
         <ResumenStats
           transacciones={transacciones}
           tema={tema}
           billeteras={billeteras}
         />
-      </View>
+      </Animated.View>
 
       {/* SECCIÓN 3: AHORROS */}
       {tabActiva === 2 && (
-        <ScrollView
-          style={styles.tabContent}
+        <Animated.ScrollView
+          style={[styles.tabContent, estiloTransicionPestana]}
           showsVerticalScrollIndicator={false}
         >
           {/* Cabecera superior con título de finalidad y botón de 3 puntitos */}
@@ -1549,7 +1842,7 @@ export default function HomeScreen() {
           >
             <Text
               style={{
-                color: "#ffffff",
+                color: tema.textoPrincipal,
                 fontSize: 18,
                 fontWeight: "bold",
                 textAlign: "center",
@@ -1562,6 +1855,8 @@ export default function HomeScreen() {
             </Text>
 
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               onPress={() => setModalOpcionesAhorroVisible(true)}
               style={{
                 position: "absolute",
@@ -1578,7 +1873,11 @@ export default function HomeScreen() {
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
               <Text
-                style={{ color: "#ffffff", fontSize: 20, fontWeight: "bold" }}
+                style={{
+                  color: tema.textoPrincipal,
+                  fontSize: 20,
+                  fontWeight: "bold",
+                }}
               >
                 ⋮
               </Text>
@@ -1587,28 +1886,36 @@ export default function HomeScreen() {
 
           {/* Badge con el monto objetivo */}
           <View style={styles.metaSuperiorContainer}>
-            <Text style={styles.metaSuperiorTextoUnido}>
+            <Text
+              style={[
+                styles.metaSuperiorTextoUnido,
+                { color: tema.textoPrincipal },
+              ]}
+            >
               🚩 META: S/ {formatearMonto(metaAhorro)}
             </Text>
           </View>
 
           <View style={styles.chanchitoMainContainer}>
             {/* Círculo de progreso fluido */}
-            <AnilloProgreso
-              porcentaje={porcentajeAhorro}
-              colorPrimario={tema.primario}
-              colorFondo={tema.bordeColor}
-              colorInterior={tema.cardBg}
-            >
-              {/* Imagen Cerdito.png extra grande ocupando el área */}
-              <Image
-                source={require("./Assets/Cerdito.png")}
-                style={styles.cerditoImagenExtraGrande}
-              />
-            </AnilloProgreso>
+            <Animated.View style={{ transform: [{ scale: chanchitoScale }] }}>
+              <AnilloProgreso
+                porcentaje={porcentajeAhorro}
+                colorPrimario={tema.primario}
+                colorFondo={tema.bordeColor}
+                colorInterior={tema.cardBg}
+              >
+                <Image
+                  source={require("./Assets/Cerdito.png")}
+                  style={styles.cerditoImagenExtraGrande}
+                />
+              </AnilloProgreso>
+            </Animated.View>
 
             {ahorrosList.length > 0 && (
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={styles.disolverBtn}
                 onPress={disolverChanchito}
               >
@@ -1618,12 +1925,19 @@ export default function HomeScreen() {
               </TouchableOpacity>
             )}
 
-            <Text style={styles.sectionTitleHistorial}>
+            <Text
+              style={[
+                styles.sectionTitleHistorial,
+                { color: tema.textoPrincipal },
+              ]}
+            >
               Historial del Chanchito
             </Text>
 
             {ahorrosConSeccion.length === 0 ? (
-              <Text style={styles.sinAhorrosText}>
+              <Text
+                style={[styles.sinAhorrosText, { color: tema.textoSecundario }]}
+              >
                 Aún no tienes ahorros registrados. ¡Usa el botón + para empezar!
               </Text>
             ) : (
@@ -1657,7 +1971,10 @@ export default function HomeScreen() {
                     <View
                       style={[
                         styles.transactionCard,
-                        { backgroundColor: tema.cardBg },
+                        {
+                          backgroundColor: tema.cardBg,
+                          borderColor: tema.bordeColor,
+                        },
                       ]}
                     >
                       <View style={styles.transactionLeft}>
@@ -1670,16 +1987,26 @@ export default function HomeScreen() {
                           <Text style={styles.categoryEmoji}>🪙</Text>
                         </View>
                         <View>
-                          <Text style={styles.itemConcepto}>
+                          <Text
+                            style={[
+                              styles.itemConcepto,
+                              { color: tema.textoPrincipal },
+                            ]}
+                          >
                             Depósito Ahorro
                           </Text>
-                          <Text style={styles.itemCategoria}>
+                          <Text
+                            style={[
+                              styles.itemCategoria,
+                              { color: tema.textoSecundario },
+                            ]}
+                          >
                             Ahorro registrado
                           </Text>
                           {billeteraOrigen && (
                             <Text
                               style={{
-                                color: "#94a3b8",
+                                color: tema.textoSecundario,
                                 fontSize: 11,
                                 marginTop: 2,
                               }}
@@ -1688,17 +2015,24 @@ export default function HomeScreen() {
                               {billeteraOrigen.nombre}
                             </Text>
                           )}
-                          <Text style={{ color: "#64748b", fontSize: 11 }}>
+                          <Text
+                            style={{
+                              color: tema.textoSecundario,
+                              fontSize: 11,
+                            }}
+                          >
                             {formatearHora(item.created_at || item.fecha)}
                           </Text>
                         </View>
                       </View>
                       <View style={styles.montoYAcciones}>
-                        <Text style={[styles.itemMonto, { color: "#22c55e" }]}>
+                        <Text style={[styles.itemMonto, { color: "#10B981" }]}>
                           + S/ {montoFormateado}
                         </Text>
                         {!CATEGORIAS_PROTEGIDAS.includes(item.categoria) && (
                           <TouchableOpacity
+                            activeOpacity={0.75}
+                            onPressIn={darFeedbackSeleccion}
                             onPress={() => eliminarDepositoAhorro(item)}
                           >
                             <Text style={styles.threeDots}>⋮</Text>
@@ -1711,7 +2045,7 @@ export default function HomeScreen() {
               })
             )}
           </View>
-        </ScrollView>
+        </Animated.ScrollView>
       )}
 
       {/* MODAL GLOBO FLOTANTE INDEPENDIENTE */}
@@ -1719,53 +2053,75 @@ export default function HomeScreen() {
         animationType="slide"
         transparent={true}
         visible={modalMasVisible}
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setModalMasVisible(false)}
       >
         <View style={styles.modalGloboOverlay}>
           <View
             style={[
               styles.modalGloboContent,
-              { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
+              {
+                backgroundColor: tema.cardBg,
+                borderColor: tema.bordeColor,
+                paddingBottom: Math.max(insets.bottom, 16) + 12,
+              },
             ]}
           >
             {/* GLOBO DE HOME */}
             {tabActiva === 0 && (
               <View>
-                <Text style={styles.chanchitoFormHeader}>
+                <Text
+                  style={[
+                    styles.chanchitoFormHeader,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
                   ⚡ Registrar Movimiento
                 </Text>
                 <TextInput
                   style={[
                     styles.input,
+                    { color: tema.textoPrincipal },
                     {
                       backgroundColor: tema.inputBg,
                       borderColor: tema.bordeColor,
                     },
                   ]}
                   placeholder="Concepto (ej. Almuerzo)"
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={tema.textoSecundario}
                   value={concepto}
                   onChangeText={setConcepto}
                 />
                 <TextInput
                   style={[
                     styles.input,
+                    { color: tema.textoPrincipal },
                     {
                       backgroundColor: tema.inputBg,
                       borderColor: tema.bordeColor,
                     },
                   ]}
                   placeholder="Monto (ej. 15.50)"
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={tema.textoSecundario}
                   keyboardType="decimal-pad"
                   value={monto}
                   onChangeText={setMonto}
                 />
 
-                <Text style={styles.labelCategoria}>Categoría:</Text>
+                <Text
+                  style={[
+                    styles.labelCategoria,
+                    { color: tema.textoSecundario },
+                  ]}
+                >
+                  Categoría:
+                </Text>
                 <View style={styles.categoriasRow}>
                   {categoriasDisponibles.map((cat) => (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       key={cat.nombre}
                       style={[
                         styles.categoriaChip,
@@ -1784,8 +2140,11 @@ export default function HomeScreen() {
                       <Text
                         style={[
                           styles.categoriaChipText,
-                          categoriaSeleccionada === cat.nombre &&
+                          { color: tema.textoSecundario },
+                          categoriaSeleccionada === cat.nombre && [
                             styles.categoriaChipTextActivo,
+                            { color: tema.textoSobrePrimario },
+                          ],
                         ]}
                       >
                         {cat.nombre}
@@ -1799,6 +2158,7 @@ export default function HomeScreen() {
                     <TextInput
                       style={[
                         styles.inputEmoji,
+                        { color: tema.textoPrincipal },
                         {
                           backgroundColor: tema.inputBg,
                           borderColor: tema.bordeColor,
@@ -1812,13 +2172,14 @@ export default function HomeScreen() {
                     <TextInput
                       style={[
                         styles.inputCustomCat,
+                        { color: tema.textoPrincipal },
                         {
                           backgroundColor: tema.inputBg,
                           borderColor: tema.bordeColor,
                         },
                       ]}
                       placeholder="Nombre categoría"
-                      placeholderTextColor="#94a3b8"
+                      placeholderTextColor={tema.textoSecundario}
                       value={categoriaPersonalizada}
                       onChangeText={setCategoriaPersonalizada}
                     />
@@ -1827,12 +2188,20 @@ export default function HomeScreen() {
 
                 <View style={styles.buttonRow}>
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     style={[styles.button, styles.buttonIngreso]}
                     onPress={() => agregarTransaccion("ingreso")}
                   >
-                    <Text style={styles.buttonTextLight}>+ Ingreso</Text>
+                    <Text
+                      style={[styles.buttonTextLight, { color: "#081412" }]}
+                    >
+                      + Ingreso
+                    </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     style={[styles.button, styles.buttonGasto]}
                     onPress={() => agregarTransaccion("gasto")}
                   >
@@ -1845,10 +2214,22 @@ export default function HomeScreen() {
             {/* GLOBO DE AHORROS */}
             {tabActiva === 2 && (
               <View>
-                <Text style={styles.chanchitoFormHeader}>
+                <Text
+                  style={[
+                    styles.chanchitoFormHeader,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
                   🐷 Depositar a tu Chanchito
                 </Text>
-                <Text style={styles.labelCategoria}>Extraer dinero de:</Text>
+                <Text
+                  style={[
+                    styles.labelCategoria,
+                    { color: tema.textoSecundario },
+                  ]}
+                >
+                  Extraer dinero de:
+                </Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -1861,6 +2242,8 @@ export default function HomeScreen() {
 
                     return (
                       <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPressIn={darFeedbackSeleccion}
                         key={String(billetera.id)}
                         style={[
                           styles.billeteraChip,
@@ -1875,7 +2258,17 @@ export default function HomeScreen() {
                         ]}
                         onPress={() => setBilleteraDepositoId(billeteraId)}
                       >
-                        <Text style={styles.billeteraChipText}>
+                        <Text
+                          style={[
+                            styles.billeteraChipText,
+                            {
+                              color:
+                                billeteraDepositoId === billeteraId
+                                  ? tema.textoSobrePrimario
+                                  : tema.textoPrincipal,
+                            },
+                          ]}
+                        >
                           {billetera.emoji || "👛"} {billetera.nombre}
                         </Text>
                       </TouchableOpacity>
@@ -1885,29 +2278,32 @@ export default function HomeScreen() {
                 <TextInput
                   style={[
                     styles.input,
+                    { color: tema.textoPrincipal },
                     {
                       backgroundColor: tema.inputBg,
                       borderColor: tema.bordeColor,
                     },
                   ]}
                   placeholder="Monto a guardar (ej. 50)"
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={tema.textoSecundario}
                   keyboardType="decimal-pad"
                   value={monto}
                   onChangeText={setMonto}
                 />
                 <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPressIn={darFeedbackSeleccion}
                   style={[
                     styles.buttonFull,
                     {
-                      backgroundColor: "#22c55e",
+                      backgroundColor: "#10B981",
                       opacity: depositoEnCurso ? 0.6 : 1,
                     },
                   ]}
                   onPress={depositarAlChanchito}
                   disabled={depositoEnCurso}
                 >
-                  <Text style={styles.buttonTextLight}>
+                  <Text style={[styles.buttonTextLight, { color: "#081412" }]}>
                     {depositoEnCurso ? "Guardando..." : "Guardar en Chanchito"}
                   </Text>
                 </TouchableOpacity>
@@ -1915,6 +2311,8 @@ export default function HomeScreen() {
             )}
 
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={styles.cerrarGloboBtn}
               onPress={() => setModalMasVisible(false)}
             >
@@ -1937,10 +2335,14 @@ export default function HomeScreen() {
               { backgroundColor: tema.cardBg, width: "85%" },
             ]}
           >
-            <Text style={styles.modalTitle}>Opciones del Chanchito 🐷</Text>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
+              Opciones del Chanchito 🐷
+            </Text>
 
             {/* Opción 1: Configurar nombre y meta (bloqueada si ya hay ahorros) */}
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.buttonFull,
                 {
@@ -1958,7 +2360,7 @@ export default function HomeScreen() {
               onPress={() => {
                 setModalOpcionesAhorroVisible(false);
                 if (ahorrosList.length > 0) {
-                  Alert.alert(
+                  mostrarAlerta(
                     "Meta bloqueada 🔒",
                     "Ya tienes dinero ahorrado en esta meta. Para cambiar el nombre o el monto, primero debes completarla o disolver el chanchito.",
                   );
@@ -1970,7 +2372,18 @@ export default function HomeScreen() {
                 setModalMetaVisible(true);
               }}
             >
-              <Text style={[styles.buttonTextLight, { textAlign: "center" }]}>
+              <Text
+                style={[
+                  styles.buttonTextLight,
+                  {
+                    color:
+                      ahorrosList.length === 0
+                        ? tema.textoSobrePrimario
+                        : "#ffffff",
+                    textAlign: "center",
+                  },
+                ]}
+              >
                 {ahorrosList.length === 0
                   ? "✏️ Configurar Meta y Finalidad"
                   : "🔒 Meta en curso (Bloqueada)"}
@@ -1979,6 +2392,8 @@ export default function HomeScreen() {
 
             {/* Opción 2: Extraer metas completadas de ahorros_main */}
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.buttonFull,
                 {
@@ -1997,12 +2412,19 @@ export default function HomeScreen() {
                 setModalExtraerVisible(true);
               }}
             >
-              <Text style={[styles.buttonTextLight, { textAlign: "center" }]}>
+              <Text
+                style={[
+                  styles.buttonTextLight,
+                  { color: "#081412", textAlign: "center" },
+                ]}
+              >
                 🏦 Extraer Metas Completadas ({ahorrosMainList.length})
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[styles.cerrarGloboBtn, { width: "100%" }]}
               onPress={() => setModalOpcionesAhorroVisible(false)}
             >
@@ -2026,10 +2448,13 @@ export default function HomeScreen() {
               { backgroundColor: tema.cardBg },
             ]}
           >
-            <Text style={styles.modalTitle}>Configurar Meta de Ahorro</Text>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
+              Configurar Meta de Ahorro
+            </Text>
             <TextInput
               style={[
                 styles.input,
+                { color: tema.textoPrincipal },
                 {
                   backgroundColor: tema.inputBg,
                   borderColor: tema.bordeColor,
@@ -2037,13 +2462,14 @@ export default function HomeScreen() {
                 },
               ]}
               placeholder="Finalidad (ej. Ahorros para Carro)"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor={tema.textoSecundario}
               value={nuevaFinalidadInput}
               onChangeText={setNuevaFinalidadInput}
             />
             <TextInput
               style={[
                 styles.input,
+                { color: tema.textoPrincipal },
                 {
                   backgroundColor: tema.inputBg,
                   borderColor: tema.bordeColor,
@@ -2051,7 +2477,7 @@ export default function HomeScreen() {
                 },
               ]}
               placeholder="Nueva meta (ej. 500)"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor={tema.textoSecundario}
               keyboardType="decimal-pad"
               value={nuevaMetaInput}
               onChangeText={setNuevaMetaInput}
@@ -2059,6 +2485,7 @@ export default function HomeScreen() {
             <TextInput
               style={[
                 styles.input,
+                { color: tema.textoPrincipal },
                 {
                   backgroundColor: tema.inputBg,
                   borderColor: tema.bordeColor,
@@ -2066,11 +2493,13 @@ export default function HomeScreen() {
                 },
               ]}
               placeholder="Comentario opcional (motivo de la meta)"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor={tema.textoSecundario}
               value={nuevoComentarioMetaInput}
               onChangeText={setNuevoComentarioMetaInput}
             />
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.cerrarModalBtn,
                 {
@@ -2081,7 +2510,7 @@ export default function HomeScreen() {
               ]}
               onPress={() => {
                 if (!nuevaFinalidadInput.trim()) {
-                  Alert.alert(
+                  mostrarAlerta(
                     "Finalidad requerida",
                     "Ingresa una finalidad para tu meta de ahorro.",
                   );
@@ -2096,9 +2525,18 @@ export default function HomeScreen() {
                 setNuevoComentarioMetaInput("");
               }}
             >
-              <Text style={styles.cerrarModalText}>Guardar Meta</Text>
+              <Text
+                style={[
+                  styles.cerrarModalText,
+                  { color: tema.textoSobrePrimario },
+                ]}
+              >
+                Guardar Meta
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
               onPress={() => {
                 setModalMetaVisible(false);
@@ -2129,7 +2567,9 @@ export default function HomeScreen() {
               { backgroundColor: tema.cardBg, width: "90%" },
             ]}
           >
-            <Text style={styles.modalTitle}>🏦 Metas Completadas</Text>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
+              🏦 Metas Completadas
+            </Text>
 
             {ahorrosMainList.length === 0 ? (
               <View style={{ alignItems: "center", paddingVertical: 18 }}>
@@ -2140,7 +2580,11 @@ export default function HomeScreen() {
                 <Text
                   style={[
                     styles.emptyText,
-                    { marginTop: 12, textAlign: "center" },
+                    {
+                      color: tema.textoSecundario,
+                      marginTop: 12,
+                      textAlign: "center",
+                    },
                   ]}
                 >
                   Aún no tienes metas completadas para extraer
@@ -2150,7 +2594,7 @@ export default function HomeScreen() {
               <View style={{ width: "100%" }}>
                 <Text
                   style={{
-                    color: "#ffffff",
+                    color: tema.textoPrincipal,
                     fontSize: 16,
                     fontWeight: "bold",
                     marginBottom: 4,
@@ -2160,10 +2604,11 @@ export default function HomeScreen() {
                 </Text>
                 <Text
                   style={{
-                    color: "#22c55e",
+                    color: "#10B981",
                     fontSize: 18,
                     fontWeight: "bold",
                     marginBottom: 12,
+                    fontVariant: ["tabular-nums"],
                   }}
                 >
                   S/ {formatearMonto(Number(metaParaExtraer.monto || 0))}
@@ -2183,14 +2628,19 @@ export default function HomeScreen() {
                   >
                     <Text
                       style={{
-                        color: "#94a3b8",
+                        color: tema.textoSecundario,
                         fontSize: 11,
                         marginBottom: 4,
                       }}
                     >
                       Comentario de la meta
                     </Text>
-                    <Text style={{ color: "#e2e8f0", fontSize: 14 }}>
+                    <Text
+                      style={{
+                        color: tema.textoPrincipal,
+                        fontSize: 14,
+                      }}
+                    >
                       {metaParaExtraer.comentario.trim()}
                     </Text>
                   </View>
@@ -2198,21 +2648,29 @@ export default function HomeScreen() {
 
                 <View style={styles.buttonRow}>
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     style={[styles.button, { backgroundColor: "#475569" }]}
                     onPress={() => {
                       setModalExtraerVisible(false);
                       setMetaParaExtraer(null);
                     }}
                   >
-                    <Text style={styles.buttonTextLight}>
+                    <Text
+                      style={[styles.buttonTextLight, { color: "#ffffff" }]}
+                    >
                       Volver / Cancelar
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     style={[styles.button, styles.buttonIngreso]}
                     onPress={confirmarExtraccionMeta}
                   >
-                    <Text style={styles.buttonTextLight}>
+                    <Text
+                      style={[styles.buttonTextLight, { color: "#081412" }]}
+                    >
                       Extraer al Balance
                     </Text>
                   </TouchableOpacity>
@@ -2222,6 +2680,8 @@ export default function HomeScreen() {
               <ScrollView style={{ maxHeight: 280, width: "100%" }}>
                 {ahorrosMainList.map((meta) => (
                   <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPressIn={darFeedbackSeleccion}
                     key={meta.id}
                     style={[
                       styles.transactionCard,
@@ -2234,14 +2694,24 @@ export default function HomeScreen() {
                     onPress={() => setMetaParaExtraer(meta)}
                   >
                     <View style={{ flex: 1, paddingRight: 10 }}>
-                      <Text style={styles.itemConcepto}>
+                      <Text
+                        style={[
+                          styles.itemConcepto,
+                          { color: tema.textoPrincipal },
+                        ]}
+                      >
                         {meta.concepto || "Meta del chanchito"}
                       </Text>
-                      <Text style={styles.itemCategoria}>
+                      <Text
+                        style={[
+                          styles.itemCategoria,
+                          { color: tema.textoSecundario },
+                        ]}
+                      >
                         Toca para ver la meta
                       </Text>
                     </View>
-                    <Text style={[styles.itemMonto, { color: "#22c55e" }]}>
+                    <Text style={[styles.itemMonto, { color: "#10B981" }]}>
                       S/ {formatearMonto(Number(meta.monto || 0))}
                     </Text>
                   </TouchableOpacity>
@@ -2251,6 +2721,8 @@ export default function HomeScreen() {
 
             {!metaParaExtraer && (
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[
                   styles.cerrarModalBtn,
                   {
@@ -2265,7 +2737,14 @@ export default function HomeScreen() {
                   setMetaParaExtraer(null);
                 }}
               >
-                <Text style={styles.cerrarModalText}>Cerrar</Text>
+                <Text
+                  style={[
+                    styles.cerrarModalText,
+                    { color: tema.textoSobrePrimario },
+                  ]}
+                >
+                  Cerrar
+                </Text>
               </TouchableOpacity>
             )}
           </View>
@@ -2285,8 +2764,12 @@ export default function HomeScreen() {
               { backgroundColor: tema.cardBg },
             ]}
           >
-            <Text style={styles.modalTitle}>Perfil</Text>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
+              Perfil
+            </Text>
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.buttonFull,
                 { backgroundColor: tema.primario, width: "100%" },
@@ -2296,9 +2779,18 @@ export default function HomeScreen() {
                 setModalColoresVisible(true);
               }}
             >
-              <Text style={styles.buttonTextLight}>🎨 Tema visual</Text>
+              <Text
+                style={[
+                  styles.buttonTextLight,
+                  { color: tema.textoSobrePrimario },
+                ]}
+              >
+                🎨 Tema visual
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.buttonFull,
                 { backgroundColor: "#ef4444", width: "100%", marginTop: 10 },
@@ -2311,6 +2803,8 @@ export default function HomeScreen() {
               <Text style={styles.buttonTextLight}>🚪 Cerrar sesión</Text>
             </TouchableOpacity>
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
               onPress={() => setModalPerfilVisible(false)}
             >
@@ -2336,24 +2830,33 @@ export default function HomeScreen() {
               { backgroundColor: tema.cardBg },
             ]}
           >
-            <Text style={styles.modalTitle}>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
               {billeteraSeleccionada
                 ? `${billeteraSeleccionada.emoji || "👛"} ${billeteraSeleccionada.nombre}`
                 : "Opciones de billetera"}
             </Text>
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.buttonFull,
                 { backgroundColor: tema.primario, width: "100%" },
               ]}
               onPress={editarBilleteraSeleccionada}
             >
-              <Text style={styles.buttonTextLight}>✏️ Renombrar</Text>
+              <Text
+                style={[
+                  styles.buttonTextLight,
+                  { color: tema.textoSobrePrimario },
+                ]}
+              >
+                ✏️ Renombrar
+              </Text>
             </TouchableOpacity>
             {billeteraSeleccionada?.es_principal ? (
               <Text
                 style={{
-                  color: "#cbd5e1",
+                  color: tema.textoSecundario,
                   textAlign: "center",
                   marginTop: 12,
                 }}
@@ -2362,6 +2865,8 @@ export default function HomeScreen() {
               </Text>
             ) : (
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[
                   styles.buttonFull,
                   {
@@ -2376,6 +2881,8 @@ export default function HomeScreen() {
               </TouchableOpacity>
             )}
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
               onPress={() => {
                 setModalOpcionesBilleteraVisible(false);
@@ -2401,12 +2908,13 @@ export default function HomeScreen() {
               { backgroundColor: tema.cardBg },
             ]}
           >
-            <Text style={styles.modalTitle}>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
               {billeteraSeleccionada ? "Editar billetera" : "Nueva billetera"}
             </Text>
             <TextInput
               style={[
                 styles.input,
+                { color: tema.textoPrincipal },
                 {
                   backgroundColor: tema.inputBg,
                   borderColor: tema.bordeColor,
@@ -2414,7 +2922,7 @@ export default function HomeScreen() {
                 },
               ]}
               placeholder="Nombre (ej. Viajes)"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor={tema.textoSecundario}
               value={nuevaBilleteraNombre}
               onChangeText={setNuevaBilleteraNombre}
               maxLength={40}
@@ -2422,6 +2930,7 @@ export default function HomeScreen() {
             <TextInput
               style={[
                 styles.input,
+                { color: tema.textoPrincipal },
                 {
                   backgroundColor: tema.inputBg,
                   borderColor: tema.bordeColor,
@@ -2429,7 +2938,7 @@ export default function HomeScreen() {
                 },
               ]}
               placeholder="Emoji (ej. ✈️)"
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor={tema.textoSecundario}
               value={nuevaBilleteraEmoji}
               onChangeText={setNuevaBilleteraEmoji}
               maxLength={8}
@@ -2437,6 +2946,7 @@ export default function HomeScreen() {
             <TextInput
               style={[
                 styles.input,
+                { color: tema.textoPrincipal },
                 {
                   backgroundColor: tema.inputBg,
                   borderColor: tema.bordeColor,
@@ -2444,13 +2954,15 @@ export default function HomeScreen() {
                 },
               ]}
               placeholder={`Color opcional (ej. ${tema.primario})`}
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor={tema.textoSecundario}
               value={nuevaBilleteraColor}
               onChangeText={setNuevaBilleteraColor}
               autoCapitalize="none"
               maxLength={7}
             />
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.cerrarModalBtn,
                 {
@@ -2461,11 +2973,18 @@ export default function HomeScreen() {
               ]}
               onPress={crearBilletera}
             >
-              <Text style={styles.cerrarModalText}>
+              <Text
+                style={[
+                  styles.cerrarModalText,
+                  { color: tema.textoSobrePrimario },
+                ]}
+              >
                 {billeteraSeleccionada ? "Guardar cambios" : "Crear billetera"}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
               onPress={() => {
                 setModalBilleteraVisible(false);
@@ -2499,7 +3018,9 @@ export default function HomeScreen() {
               },
             ]}
           >
-            <Text style={styles.modalTitle}>Filtros de movimientos</Text>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
+              Filtros de movimientos
+            </Text>
             <ScrollView
               style={{ width: "100%", flexShrink: 1 }}
               contentContainerStyle={{ paddingBottom: 8 }}
@@ -2508,6 +3029,7 @@ export default function HomeScreen() {
               <TextInput
                 style={[
                   styles.input,
+                  { color: tema.textoPrincipal },
                   {
                     backgroundColor: tema.inputBg,
                     borderColor: tema.bordeColor,
@@ -2515,32 +3037,51 @@ export default function HomeScreen() {
                   },
                 ]}
                 placeholder="Buscar concepto o categoría"
-                placeholderTextColor="#94a3b8"
+                placeholderTextColor={tema.textoSecundario}
                 value={filtroTexto}
-                onChangeText={setFiltroTexto}
+                onChangeText={(texto) => {
+                  setLimiteVisible(30);
+                  setFiltroTexto(texto);
+                }}
                 autoCapitalize="none"
               />
 
-              <Text style={styles.labelCategoria}>Tipo</Text>
+              <Text
+                style={[styles.labelCategoria, { color: tema.textoSecundario }]}
+              >
+                Tipo
+              </Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
                 {opcionesTipoFiltro.map((opcion) => {
                   const activo = filtroTipo === opcion.valor;
                   return (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       key={opcion.valor}
                       style={{
                         backgroundColor: activo ? tema.primario : tema.inputBg,
                         borderColor: activo ? tema.primario : tema.bordeColor,
                         borderWidth: 1,
-                        borderRadius: 20,
+                        borderRadius: 999,
                         paddingHorizontal: 12,
                         paddingVertical: 8,
                         marginRight: 8,
                         marginBottom: 8,
                       }}
-                      onPress={() => setFiltroTipo(opcion.valor)}
+                      onPress={() => {
+                        setLimiteVisible(30);
+                        setFiltroTipo(opcion.valor);
+                      }}
                     >
-                      <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+                      <Text
+                        style={{
+                          color: activo
+                            ? tema.textoSobrePrimario
+                            : tema.textoPrincipal,
+                          fontWeight: "600",
+                        }}
+                      >
                         {opcion.texto}
                       </Text>
                     </TouchableOpacity>
@@ -2549,42 +3090,63 @@ export default function HomeScreen() {
               </View>
 
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={{
                   backgroundColor: tema.inputBg,
                   borderColor: tema.bordeColor,
                   borderWidth: 1,
-                  borderRadius: 10,
+                  borderRadius: 12,
                   padding: 12,
                   marginVertical: 8,
                 }}
-                onPress={() => setMostrarInfoFiltros((actual) => !actual)}
+                onPress={() => {
+                  setLimiteVisible(30);
+                  setMostrarInfoFiltros((actual) => !actual);
+                }}
               >
-                <Text style={{ color: "#f8fafc" }}>
+                <Text style={{ color: tema.textoPrincipal }}>
                   {mostrarInfoFiltros ? "☑" : "☐"} Mostrar tarjetas informativas
                   (Metas logradas)
                 </Text>
               </TouchableOpacity>
 
-              <Text style={styles.labelCategoria}>Fecha</Text>
+              <Text
+                style={[styles.labelCategoria, { color: tema.textoSecundario }]}
+              >
+                Fecha
+              </Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
                 {opcionesFechaFiltro.map((opcion) => {
                   const activo = filtroFechaPreset === opcion.valor;
                   return (
                     <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
                       key={opcion.valor}
                       style={{
                         backgroundColor: activo ? tema.primario : tema.inputBg,
                         borderColor: activo ? tema.primario : tema.bordeColor,
                         borderWidth: 1,
-                        borderRadius: 20,
+                        borderRadius: 999,
                         paddingHorizontal: 12,
                         paddingVertical: 8,
                         marginRight: 8,
                         marginBottom: 8,
                       }}
-                      onPress={() => setFiltroFechaPreset(opcion.valor)}
+                      onPress={() => {
+                        setLimiteVisible(30);
+                        setFiltroFechaPreset(opcion.valor);
+                      }}
                     >
-                      <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+                      <Text
+                        style={{
+                          color: activo
+                            ? tema.textoSobrePrimario
+                            : tema.textoPrincipal,
+                          fontWeight: "600",
+                        }}
+                      >
                         {opcion.texto}
                       </Text>
                     </TouchableOpacity>
@@ -2592,50 +3154,71 @@ export default function HomeScreen() {
                 })}
               </View>
 
-              <Text style={styles.labelCategoria}>Categorías</Text>
+              <Text
+                style={[styles.labelCategoria, { color: tema.textoSecundario }]}
+              >
+                Categorías
+              </Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
                 {categoriasFiltroDisponibles.length > 0 ? (
                   categoriasFiltroDisponibles.map((categoria) => {
                     const activa = filtroCategorias.includes(categoria);
                     return (
                       <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPressIn={darFeedbackSeleccion}
                         key={categoria}
                         style={{
                           backgroundColor: activa
                             ? tema.primario
                             : tema.inputBg,
-                          borderColor: activa
-                            ? tema.primario
-                            : tema.bordeColor,
+                          borderColor: activa ? tema.primario : tema.bordeColor,
                           borderWidth: 1,
-                          borderRadius: 20,
+                          borderRadius: 999,
                           paddingHorizontal: 12,
                           paddingVertical: 8,
                           marginRight: 8,
                           marginBottom: 8,
                         }}
-                        onPress={() =>
+                        onPress={() => {
+                          setLimiteVisible(30);
                           setFiltroCategorias((actuales) =>
                             activa
                               ? actuales.filter((item) => item !== categoria)
                               : [...actuales, categoria],
-                          )
-                        }
+                          );
+                        }}
                       >
-                        <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+                        <Text
+                          style={{
+                            color: activa
+                              ? tema.textoSobrePrimario
+                              : tema.textoPrincipal,
+                            fontWeight: "600",
+                          }}
+                        >
                           {categoria}
                         </Text>
                       </TouchableOpacity>
                     );
                   })
                 ) : (
-                  <Text style={{ color: "#94a3b8", marginBottom: 10 }}>
+                  <Text
+                    style={{
+                      color: tema.textoSecundario,
+                      marginBottom: 10,
+                    }}
+                  >
                     No hay categorías disponibles.
                   </Text>
                 )}
               </View>
 
-              <Text style={styles.labelCategoria}>Rango de monto</Text>
+              <Text
+                style={[styles.labelCategoria, { color: tema.textoSecundario }]}
+              >
+                Rango de monto
+              </Text>
               <View
                 style={{
                   flexDirection: "row",
@@ -2645,6 +3228,7 @@ export default function HomeScreen() {
                 <TextInput
                   style={[
                     styles.input,
+                    { color: tema.textoPrincipal },
                     {
                       backgroundColor: tema.inputBg,
                       borderColor: tema.bordeColor,
@@ -2652,14 +3236,18 @@ export default function HomeScreen() {
                     },
                   ]}
                   placeholder="Mín. (S/)"
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={tema.textoSecundario}
                   value={filtroMontoMin}
-                  onChangeText={setFiltroMontoMin}
+                  onChangeText={(montoMinimo) => {
+                    setLimiteVisible(30);
+                    setFiltroMontoMin(montoMinimo);
+                  }}
                   keyboardType="decimal-pad"
                 />
                 <TextInput
                   style={[
                     styles.input,
+                    { color: tema.textoPrincipal },
                     {
                       backgroundColor: tema.inputBg,
                       borderColor: tema.bordeColor,
@@ -2667,22 +3255,37 @@ export default function HomeScreen() {
                     },
                   ]}
                   placeholder="Máx. (S/)"
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={tema.textoSecundario}
                   value={filtroMontoMax}
-                  onChangeText={setFiltroMontoMax}
+                  onChangeText={(montoMaximo) => {
+                    setLimiteVisible(30);
+                    setFiltroMontoMax(montoMaximo);
+                  }}
                   keyboardType="decimal-pad"
                 />
               </View>
             </ScrollView>
 
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.buttonFull,
                 { backgroundColor: tema.primario, width: "100%" },
               ]}
-              onPress={() => setModalFiltrosVisible(false)}
+              onPress={() => {
+                setLimiteVisible(30);
+                setModalFiltrosVisible(false);
+              }}
             >
-              <Text style={styles.buttonTextLight}>Aplicar</Text>
+              <Text
+                style={[
+                  styles.buttonTextLight,
+                  { color: tema.textoSobrePrimario },
+                ]}
+              >
+                Aplicar
+              </Text>
             </TouchableOpacity>
             <View
               style={{
@@ -2693,6 +3296,8 @@ export default function HomeScreen() {
               }}
             >
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[
                   styles.cerrarGloboBtn,
                   {
@@ -2705,9 +3310,18 @@ export default function HomeScreen() {
                 ]}
                 onPress={limpiarFiltros}
               >
-                <Text style={styles.cerrarGloboText}>Limpiar todo</Text>
+                <Text
+                  style={[
+                    styles.cerrarGloboText,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
+                  Limpiar todo
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
                 style={[
                   styles.cerrarGloboBtn,
                   {
@@ -2719,7 +3333,14 @@ export default function HomeScreen() {
                 ]}
                 onPress={() => setModalFiltrosVisible(false)}
               >
-                <Text style={styles.cerrarGloboText}>Cerrar</Text>
+                <Text
+                  style={[
+                    styles.cerrarGloboText,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
+                  Cerrar
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -2740,46 +3361,70 @@ export default function HomeScreen() {
               { backgroundColor: tema.cardBg },
             ]}
           >
-            <Text style={styles.modalTitle}>Elige tu estilo visual</Text>
+            <Text style={[styles.modalTitle, { color: tema.textoPrincipal }]}>
+              Elige tu estilo visual
+            </Text>
             <View style={styles.circulosColumn}>
-              {["morado", "verde", "gris", "amarillo"].map((t) => (
+              {(["obsidian", "emerald", "light"] as const).map((t) => (
                 <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPressIn={darFeedbackSeleccion}
                   key={t}
                   style={styles.circuloRowItem}
                   onPress={() => {
-                    setTemaActual(t as any);
+                    setTemaActual(t);
                     setModalColoresVisible(false);
                   }}
                 >
-                  <View style={styles.circuloDoble}>
+                  <View
+                    style={[
+                      styles.circuloDoble,
+                      { borderColor: tema.bordeColor },
+                    ]}
+                  >
                     <View
                       style={[
                         styles.mitadCirculo,
                         {
-                          backgroundColor:
-                            TEMAS[t as keyof typeof TEMAS].fondoHeader,
+                          backgroundColor: TEMAS[t].primario,
                         },
                       ]}
                     />
                     <View
                       style={[
                         styles.mitadCirculo,
-                        { backgroundColor: "#ffffff" },
+                        { backgroundColor: TEMAS[t].fondoApp },
                       ]}
                     />
                   </View>
-                  <Text style={styles.circuloLabel}>{t.toUpperCase()}</Text>
+                  <Text
+                    style={[
+                      styles.circuloLabel,
+                      { color: tema.textoPrincipal },
+                    ]}
+                  >
+                    {TEMAS[t].nombre}
+                  </Text>
                 </TouchableOpacity>
               ))}
             </View>
             <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
               style={[
                 styles.cerrarModalBtn,
                 { backgroundColor: tema.primario },
               ]}
               onPress={() => setModalColoresVisible(false)}
             >
-              <Text style={styles.cerrarModalText}>Cerrar</Text>
+              <Text
+                style={[
+                  styles.cerrarModalText,
+                  { color: tema.textoSobrePrimario },
+                ]}
+              >
+                Cerrar
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -2801,9 +3446,17 @@ export default function HomeScreen() {
             }
             setModalMasVisible(true);
           }}
-          activeOpacity={0.8}
+          activeOpacity={0.75}
+          onPressIn={darFeedbackSeleccion}
         >
-          <Text style={styles.textoBotonFlotante}>+</Text>
+          <Text
+            style={[
+              styles.textoBotonFlotante,
+              { color: tema.textoSobrePrimario },
+            ]}
+          >
+            +
+          </Text>
         </TouchableOpacity>
       )}
 
@@ -2812,65 +3465,122 @@ export default function HomeScreen() {
         style={[
           styles.barraNavegacion,
           {
-            backgroundColor: tema.cardBg || "#1e293b",
-            borderTopColor: tema.bordeColor || "#334155",
+            backgroundColor: tema.cardBg,
+            borderColor: tema.bordeColor,
           },
         ]}
       >
         <TouchableOpacity
-          style={styles.tabBoton}
-          onPress={() => setTabActiva(0)}
+          activeOpacity={0.75}
+          onPressIn={darFeedbackSeleccion}
+          style={[
+            styles.tabBoton,
+            tabActiva === 0 && { backgroundColor: tema.inputBg },
+          ]}
+          onPress={() => cambiarPestana(0)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: tabActiva === 0 }}
         >
           <Text style={styles.tabIcono}>🏠</Text>
           <Text
             style={[
               styles.tabTexto,
               {
-                color: tabActiva === 0 ? tema.primario : "#94a3b8",
-                fontWeight: tabActiva === 0 ? "bold" : "normal",
+                color: tabActiva === 0 ? tema.primario : tema.textoSecundario,
+                fontWeight: tabActiva === 0 ? "700" : "500",
               },
             ]}
           >
             Inicio
           </Text>
+          <View
+            style={[
+              styles.tabIndicador,
+              {
+                backgroundColor:
+                  tabActiva === 0 ? tema.primario : "transparent",
+              },
+            ]}
+          />
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.tabBoton}
-          onPress={() => setTabActiva(1)}
+          activeOpacity={0.75}
+          onPressIn={darFeedbackSeleccion}
+          style={[
+            styles.tabBoton,
+            tabActiva === 1 && { backgroundColor: tema.inputBg },
+          ]}
+          onPress={() => cambiarPestana(1)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: tabActiva === 1 }}
         >
           <Text style={styles.tabIcono}>📊</Text>
           <Text
             style={[
               styles.tabTexto,
               {
-                color: tabActiva === 1 ? tema.primario : "#94a3b8",
-                fontWeight: tabActiva === 1 ? "bold" : "normal",
+                color: tabActiva === 1 ? tema.primario : tema.textoSecundario,
+                fontWeight: tabActiva === 1 ? "700" : "500",
               },
             ]}
           >
             Resumen
           </Text>
+          <View
+            style={[
+              styles.tabIndicador,
+              {
+                backgroundColor:
+                  tabActiva === 1 ? tema.primario : "transparent",
+              },
+            ]}
+          />
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.tabBoton}
-          onPress={() => setTabActiva(2)}
+          activeOpacity={0.75}
+          onPressIn={darFeedbackSeleccion}
+          style={[
+            styles.tabBoton,
+            tabActiva === 2 && { backgroundColor: tema.inputBg },
+          ]}
+          onPress={() => cambiarPestana(2)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: tabActiva === 2 }}
         >
           <Text style={styles.tabIcono}>🐷</Text>
           <Text
             style={[
               styles.tabTexto,
               {
-                color: tabActiva === 2 ? tema.primario : "#94a3b8",
-                fontWeight: tabActiva === 2 ? "bold" : "normal",
+                color: tabActiva === 2 ? tema.primario : tema.textoSecundario,
+                fontWeight: tabActiva === 2 ? "700" : "500",
               },
             ]}
           >
             Ahorros
           </Text>
+          <View
+            style={[
+              styles.tabIndicador,
+              {
+                backgroundColor:
+                  tabActiva === 2 ? tema.primario : "transparent",
+              },
+            ]}
+          />
         </TouchableOpacity>
       </View>
+      <AlertaTemada
+        visible={alertaTemada !== null}
+        titulo={alertaTemada?.titulo || ""}
+        mensaje={alertaTemada?.mensaje || ""}
+        tipo={alertaTemada?.tipo}
+        botones={alertaTemada?.botones || []}
+        tema={tema}
+        onCerrar={() => setAlertaTemada(null)}
+      />
     </View>
   );
 }
@@ -2899,20 +3609,37 @@ const styles = StyleSheet.create({
     marginTop: -4,
   },
   barraNavegacion: {
-    borderRadius: 25,
-    marginBottom: 20,
+    borderRadius: 999,
+    marginBottom: 12,
     flexDirection: "row",
     justifyContent: "space-around",
     alignItems: "center",
-    backgroundColor: "#1e293b",
-    height: 70,
-    borderTopWidth: 1,
-    borderTopColor: "#334155",
-    paddingBottom: 10,
+    height: 76,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    elevation: 3,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
   },
-  tabBoton: { alignItems: "center", justifyContent: "center", flex: 1 },
+  tabBoton: {
+    alignItems: "center",
+    justifyContent: "center",
+    flex: 1,
+    marginHorizontal: 3,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  tabIndicador: {
+    width: 18,
+    height: 3,
+    borderRadius: 999,
+    marginTop: 3,
+  },
   tabIcono: { fontSize: 24, marginBottom: 2 },
-  tabTexto: { color: "#94a3b8", fontSize: 10 },
+  tabTexto: { fontSize: 10 },
   appHeader: {
     minHeight: 44,
     flexDirection: "row",
@@ -2939,7 +3666,7 @@ const styles = StyleSheet.create({
   },
   billeteraChip: {
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 9,
     marginRight: 8,
@@ -2954,10 +3681,15 @@ const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: 20, paddingTop: 45 },
   tabContent: { flex: 1, paddingBottom: 80 },
   header: {
-    borderRadius: 20,
+    borderRadius: 16,
     padding: 22,
     alignItems: "flex-start",
-    elevation: 6,
+    borderWidth: 1,
+    elevation: 2,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
   },
   subTitle: {
     fontSize: 13,
@@ -2966,7 +3698,11 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   balanceRow: { flexDirection: "row", alignItems: "baseline", marginTop: 6 },
-  balanceAmount: { fontSize: 36, fontWeight: "bold", color: "#ffffff" },
+  balanceAmount: {
+    fontSize: 36,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
   currencyText: {
     fontSize: 14,
     fontWeight: "bold",
@@ -2991,7 +3727,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   buttonFull: {
-    borderRadius: 10,
+    borderRadius: 12,
     paddingVertical: 14,
     alignItems: "center",
     marginTop: 5,
@@ -3031,7 +3767,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     marginHorizontal: 2,
-    borderRadius: 10,
+    borderRadius: 999,
     alignItems: "center",
     borderWidth: 1,
   },
@@ -3045,14 +3781,14 @@ const styles = StyleSheet.create({
   },
   button: {
     flex: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingVertical: 12,
     alignItems: "center",
     marginHorizontal: 4,
   },
-  buttonIngreso: { backgroundColor: "#22c55e" },
-  buttonGasto: { backgroundColor: "#f43f5e" },
-  buttonTextLight: { color: "#f8fafc", fontWeight: "bold", fontSize: 15 },
+  buttonIngreso: { backgroundColor: "#10B981" },
+  buttonGasto: { backgroundColor: "#EF4444" },
+  buttonTextLight: { color: "#f8fafc", fontWeight: "700", fontSize: 15 },
   listContainer: { marginTop: 10, paddingBottom: 20 },
   listHeaderRow: {
     flexDirection: "row",
@@ -3065,15 +3801,15 @@ const styles = StyleSheet.create({
   calendarButton: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 999,
     marginLeft: 5,
   },
   calendarButtonText: { color: "#ffffff", fontSize: 12, fontWeight: "bold" },
   clearFilterButton: {
-    backgroundColor: "#f43f5e",
+    backgroundColor: "#EF4444",
     paddingHorizontal: 8,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 999,
     marginLeft: 5,
   },
   clearFilterText: { color: "#f8fafc", fontSize: 11, fontWeight: "bold" },
@@ -3084,13 +3820,29 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     letterSpacing: 1,
   },
+  botonCargarMas: {
+    alignSelf: "center",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  textoBotonCargarMas: { fontSize: 14, fontWeight: "600" },
   transactionCard: {
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 14,
+    borderWidth: 1,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 10,
+    elevation: 2,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 5,
   },
   transactionLeft: {
     flex: 1,
@@ -3110,7 +3862,11 @@ const styles = StyleSheet.create({
   categoryEmoji: { fontSize: 20 },
   itemConcepto: { fontSize: 15, fontWeight: "600", color: "#f8fafc" },
   itemCategoria: { fontSize: 12, color: "#94a3b8", marginTop: 2 },
-  itemMonto: { fontSize: 15, fontWeight: "bold" },
+  itemMonto: {
+    fontSize: 15,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
   montoYAcciones: {
     flexShrink: 0,
     flexDirection: "row",
@@ -3124,7 +3880,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
   },
   emptyContainerCard: {
-    borderRadius: 12,
+    borderRadius: 16,
     padding: 20,
     flexDirection: "row",
     justifyContent: "space-between",
@@ -3137,9 +3893,9 @@ const styles = StyleSheet.create({
   metaSuperiorContainer: { alignItems: "center", marginBottom: 8 },
   metaSuperiorTextoUnido: {
     fontSize: 16,
-    fontWeight: "bold",
-    color: "#ffffff",
+    fontWeight: "700",
     letterSpacing: 1,
+    fontVariant: ["tabular-nums"],
   },
   cerditoImagenExtraGrande: { width: 200, height: 200, resizeMode: "contain" },
   cambiarMetaBtnPos: { position: "relative", bottom: 25, alignSelf: "center" },
@@ -3150,17 +3906,16 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   disolverBtn: {
-    backgroundColor: "#f43f5e",
+    backgroundColor: "#EF4444",
     paddingVertical: 10,
     paddingHorizontal: 20,
-    borderRadius: 10,
+    borderRadius: 12,
     marginBottom: 20,
   },
   disolverBtnText: { color: "#ffffff", fontWeight: "bold", fontSize: 13 },
   sectionTitleHistorial: {
     fontSize: 16,
-    fontWeight: "bold",
-    color: "#f8fafc",
+    fontWeight: "700",
     alignSelf: "flex-start",
     marginBottom: 10,
   },
@@ -3202,9 +3957,12 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   modalGloboContent: {
-    borderTopLeftRadius: 25,
-    borderTopRightRadius: 25,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
     padding: 20,
+    marginBottom: 0,
     borderWidth: 1,
     borderBottomWidth: 0,
   },
@@ -3212,7 +3970,7 @@ const styles = StyleSheet.create({
     width: "100%",
     paddingVertical: 14,
     paddingHorizontal: 16,
-    borderRadius: 10, // Mismas esquinas que los otros 2 botones
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#475569", // Gris medio
@@ -3232,7 +3990,7 @@ const styles = StyleSheet.create({
   },
   modalContentVertical: {
     width: "75%",
-    borderRadius: 20,
+    borderRadius: 16,
     padding: 20,
     alignItems: "center",
   },
@@ -3259,7 +4017,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     overflow: "hidden",
     borderWidth: 2,
-    borderColor: "#ffffff",
     marginRight: 12,
   },
   mitadCirculo: { width: "50%", height: "100%" },
@@ -3267,7 +4024,7 @@ const styles = StyleSheet.create({
   cerrarModalBtn: {
     paddingVertical: 10,
     paddingHorizontal: 25,
-    borderRadius: 8,
+    borderRadius: 12,
     marginTop: 5,
   },
   cerrarModalText: { color: "#ffffff", fontWeight: "bold", fontSize: 13 },
