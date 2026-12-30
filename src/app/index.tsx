@@ -1,4 +1,5 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
@@ -88,6 +89,35 @@ const TEMAS = {
     textoSobrePrimario: "#FFFFFF",
   },
 };
+
+const CLAVE_TUTORIAL_VISTO = "umoney_tutorial_visto";
+const PASOS_TUTORIAL = [
+  {
+    titulo: "Bienvenido a UMoney",
+    texto:
+      "Tu dinero organizado en un solo lugar: ingresos, gastos, múltiples billeteras y metas de ahorro.",
+  },
+  {
+    titulo: "Inicio y Billeteras",
+    texto:
+      "Crea espacios como Principal o Trabajo. Mantén presionado un chip 1.5s para renombrar o eliminar. Usa Buscar para filtrar por tipo, categoría, fecha o monto.",
+  },
+  {
+    titulo: "Resumen Inteligente",
+    texto:
+      "Visualiza tu balance con gráficos de Velas, Dona y Barras. Toca ⋮ para filtrar por tipo de movimiento o categorías.",
+  },
+  {
+    titulo: "Ahorros (Chanchito)",
+    texto:
+      "Fija una meta y aporta desde cualquier billetera. Cada depósito muestra de qué espacio salió y al completar la meta el chanchito se reinicia a 0%.",
+  },
+  {
+    titulo: "Personaliza tu estilo",
+    texto:
+      "Cambia entre Obsidian Pro, Emerald Vault y Clean Light desde tu perfil (👤) cuando quieras.",
+  },
+];
 
 const formatearHora = (fecha?: string | null) => {
   if (!fecha) return "";
@@ -329,6 +359,9 @@ export default function HomeScreen() {
   const [temaActual, setTemaActual] = useState<keyof typeof TEMAS>("obsidian");
   const [modalColoresVisible, setModalColoresVisible] = useState(false);
   const [modalPerfilVisible, setModalPerfilVisible] = useState(false);
+  const [modalTutorialVisible, setModalTutorialVisible] = useState(false);
+  const [pasoTutorial, setPasoTutorial] = useState(0);
+  const tutorialVistoRef = useRef(false);
   const [alertaTemada, setAlertaTemada] = useState<{
     titulo: string;
     mensaje: string;
@@ -420,6 +453,53 @@ export default function HomeScreen() {
     },
     [],
   );
+  useEffect(() => {
+    const userId = sesion?.user?.id;
+    if (!userId) return;
+
+    let vigente = true;
+    AsyncStorage.getItem(CLAVE_TUTORIAL_VISTO)
+      .then((visto) => {
+        if (visto === "true") {
+          tutorialVistoRef.current = true;
+        } else if (vigente && !tutorialVistoRef.current) {
+          setPasoTutorial(0);
+          setModalTutorialVisible(true);
+        }
+      })
+      .catch((error: unknown) => {
+        console.error("No se pudo consultar el estado del tutorial:", error);
+        if (vigente) {
+          mostrarAlerta(
+            "No se pudo cargar la guía",
+            "No fue posible comprobar si ya viste la guía rápida.",
+            undefined,
+            "error",
+          );
+        }
+      });
+
+    return () => {
+      vigente = false;
+    };
+  }, [mostrarAlerta, sesion?.user?.id]);
+
+  const finalizarTutorial = async () => {
+    try {
+      await AsyncStorage.setItem(CLAVE_TUTORIAL_VISTO, "true");
+      tutorialVistoRef.current = true;
+      setModalTutorialVisible(false);
+    } catch (error: unknown) {
+      console.error("No se pudo guardar el estado del tutorial:", error);
+      mostrarAlerta(
+        "No se pudo guardar la guía",
+        "Inténtalo nuevamente para guardar que ya viste la guía rápida.",
+        undefined,
+        "error",
+      );
+    }
+  };
+
   const estiloTransicionPestana = {
     opacity: tabTransition,
     transform: [
@@ -1320,7 +1400,13 @@ export default function HomeScreen() {
   }
 
   if (!sesion) {
-    return <LoginScreen onLoginSuccess={obtenerTransacciones} />;
+    return (
+      <LoginScreen
+        onLoginSuccess={obtenerTransacciones}
+        tema={tema}
+        esTemaClaro={tema.nombre === "Clean Light"}
+      />
+    );
   }
   // Si hay sesión activa, mostrar la pantalla principal de la app
   return (
@@ -1330,10 +1416,14 @@ export default function HomeScreen() {
       />
       <View style={styles.appHeader}>
         <View style={styles.appBrand}>
-          <Text style={styles.appBrandIcon}>💰</Text>
-          <Text style={[styles.appBrandName, { color: tema.textoPrincipal }]}>
-            UMoney
-          </Text>
+          <Image
+            source={
+              tema.nombre === "Clean Light"
+                ? require("./Assets/icon-black.png")
+                : require("./Assets/icon-white.png")
+            }
+            style={{ width: 38, height: 38, resizeMode: "contain" }}
+          />
         </View>
         <TouchableOpacity
           activeOpacity={0.75}
@@ -2793,6 +2883,34 @@ export default function HomeScreen() {
               onPressIn={darFeedbackSeleccion}
               style={[
                 styles.buttonFull,
+                {
+                  backgroundColor: tema.inputBg,
+                  borderWidth: 1,
+                  borderColor: tema.bordeColor,
+                  width: "100%",
+                  marginTop: 10,
+                },
+              ]}
+              onPress={() => {
+                setModalPerfilVisible(false);
+                setPasoTutorial(0);
+                setModalTutorialVisible(true);
+              }}
+            >
+              <Text
+                style={[
+                  styles.tutorialProfileText,
+                  { color: tema.textoPrincipal },
+                ]}
+              >
+                Ver guía rápida
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
+              style={[
+                styles.buttonFull,
                 { backgroundColor: "#ef4444", width: "100%", marginTop: 10 },
               ]}
               onPress={() => {
@@ -2810,6 +2928,139 @@ export default function HomeScreen() {
             >
               <Text style={styles.cerrarGloboText}>Cancelar</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        transparent
+        visible={modalTutorialVisible}
+        onRequestClose={() => void finalizarTutorial()}
+      >
+        <View style={styles.tutorialOverlay}>
+          <View
+            style={[
+              styles.tutorialCard,
+              { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
+            ]}
+          >
+            <View style={styles.tutorialTopRow}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
+                onPress={() => void finalizarTutorial()}
+                accessibilityRole="button"
+                accessibilityLabel="Saltar guía rápida"
+              >
+                <Text
+                  style={[
+                    styles.tutorialSkipText,
+                    { color: tema.textoSecundario },
+                  ]}
+                >
+                  Saltar
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {pasoTutorial === 0 && (
+              <Image
+                source={
+                  tema.nombre === "Clean Light"
+                    ? require("./Assets/icon-black.png")
+                    : require("./Assets/icon-white.png")
+                }
+                style={styles.tutorialLogo}
+              />
+            )}
+            <Text
+              style={[
+                styles.tutorialTitle,
+                { color: tema.textoPrincipal },
+              ]}
+            >
+              {PASOS_TUTORIAL[pasoTutorial].titulo}
+            </Text>
+            <Text
+              style={[
+                styles.tutorialDescription,
+                { color: tema.textoSecundario },
+              ]}
+            >
+              {PASOS_TUTORIAL[pasoTutorial].texto}
+            </Text>
+            <View style={styles.tutorialProgress}>
+              {PASOS_TUTORIAL.map((_, index) => (
+                <View
+                  key={index}
+                  style={[
+                    styles.tutorialDot,
+                    {
+                      backgroundColor:
+                        index === pasoTutorial
+                          ? tema.primario
+                          : tema.bordeColor,
+                    },
+                  ]}
+                />
+              ))}
+            </View>
+            <View style={styles.tutorialNavigation}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
+                disabled={pasoTutorial === 0}
+                style={[
+                  styles.tutorialButton,
+                  styles.tutorialBackButton,
+                  {
+                    backgroundColor: tema.inputBg,
+                    borderColor: tema.bordeColor,
+                    opacity: pasoTutorial === 0 ? 0.5 : 1,
+                  },
+                ]}
+                onPress={() =>
+                  setPasoTutorial((paso) => Math.max(paso - 1, 0))
+                }
+              >
+                <Text
+                  style={[
+                    styles.tutorialButtonText,
+                    { color: tema.textoPrincipal },
+                  ]}
+                >
+                  Atrás
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPressIn={darFeedbackSeleccion}
+                style={[
+                  styles.tutorialButton,
+                  { backgroundColor: tema.primario },
+                ]}
+                onPress={() => {
+                  if (pasoTutorial === PASOS_TUTORIAL.length - 1) {
+                    void finalizarTutorial();
+                  } else {
+                    setPasoTutorial((paso) =>
+                      Math.min(paso + 1, PASOS_TUTORIAL.length - 1),
+                    );
+                  }
+                }}
+              >
+                <Text
+                  style={[
+                    styles.tutorialButtonText,
+                    { color: tema.textoSobrePrimario },
+                  ]}
+                >
+                  {pasoTutorial === PASOS_TUTORIAL.length - 1
+                    ? "¡Empezar!"
+                    : "Siguiente"}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -3648,8 +3899,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   appBrand: { flexDirection: "row", alignItems: "center" },
-  appBrandIcon: { fontSize: 22, marginRight: 8 },
-  appBrandName: { color: "#ffffff", fontSize: 18, fontWeight: "bold" },
   profileButton: {
     width: 40,
     height: 40,
@@ -3987,6 +4236,87 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0, 0, 0, 0.6)",
     justifyContent: "center",
     alignItems: "center",
+  },
+  tutorialOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.65)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 22,
+  },
+  tutorialCard: {
+    width: "100%",
+    maxWidth: 420,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 24,
+    alignItems: "center",
+  },
+  tutorialTopRow: {
+    width: "100%",
+    alignItems: "flex-end",
+    minHeight: 24,
+    marginBottom: 8,
+  },
+  tutorialSkipText: {
+    fontSize: 14,
+    fontWeight: "600",
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  tutorialLogo: {
+    width: 64,
+    height: 64,
+    resizeMode: "contain",
+    marginBottom: 14,
+  },
+  tutorialTitle: {
+    fontSize: 21,
+    fontWeight: "700",
+    textAlign: "center",
+    marginBottom: 12,
+  },
+  tutorialDescription: {
+    fontSize: 15,
+    lineHeight: 23,
+    textAlign: "center",
+    marginBottom: 18,
+  },
+  tutorialProgress: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  tutorialDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    marginHorizontal: 4,
+  },
+  tutorialNavigation: {
+    width: "100%",
+    flexDirection: "row",
+  },
+  tutorialButton: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tutorialBackButton: {
+    marginRight: 10,
+  },
+  tutorialButtonText: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  tutorialProfileText: {
+    fontSize: 14,
+    fontWeight: "600",
   },
   modalContentVertical: {
     width: "75%",
