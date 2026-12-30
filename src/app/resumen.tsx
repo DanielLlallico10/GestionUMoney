@@ -1,7 +1,8 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import {
   Alert,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,8 +10,13 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { PieChart } from "react-native-chart-kit";
-import Svg, { Text as SvgText } from "react-native-svg";
+import Svg, {
+  Circle,
+  Line,
+  Path,
+  Rect,
+  Text as SvgText,
+} from "react-native-svg";
 
 interface Transaccion {
   id: string | number;
@@ -37,6 +43,29 @@ interface PropsResumen {
   billeteras?: any[];
 }
 
+type FiltroFechaPreset = "todo" | "hoy" | "semana" | "mes";
+type TipoCategorias = "gastos" | "ingresos" | "ambos";
+type TipoGrafico = "velas" | "dona" | "barras";
+
+interface CategoriaDesglose {
+  categoria: string;
+  monto: number;
+  porcentaje: string;
+}
+
+interface DatosProcesados {
+  movimientos: Transaccion[];
+  categoriasDesglose: CategoriaDesglose[];
+}
+
+interface VelaDiaria {
+  fecha: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
 const COLORES_CATEGORIAS = [
   "#8b5cf6",
   "#06b6d4",
@@ -46,6 +75,25 @@ const COLORES_CATEGORIAS = [
   "#ec4899",
   "#3b82f6",
   "#f97316",
+];
+
+const OPCIONES_PERIODO: { id: FiltroFechaPreset; etiqueta: string }[] = [
+  { id: "todo", etiqueta: "Todo" },
+  { id: "hoy", etiqueta: "Hoy" },
+  { id: "semana", etiqueta: "7 días" },
+  { id: "mes", etiqueta: "Este mes" },
+];
+
+const OPCIONES_TIPO_CATEGORIAS: { id: TipoCategorias; etiqueta: string }[] = [
+  { id: "gastos", etiqueta: "Gastos" },
+  { id: "ingresos", etiqueta: "Ingresos" },
+  { id: "ambos", etiqueta: "Ambos" },
+];
+
+const OPCIONES_GRAFICO: { id: TipoGrafico; etiqueta: string }[] = [
+  { id: "velas", etiqueta: "Velas" },
+  { id: "dona", etiqueta: "Dona" },
+  { id: "barras", etiqueta: "Barras" },
 ];
 
 const obtenerClaveFecha = (fecha: Date) => {
@@ -73,6 +121,36 @@ const obtenerNombreCategoria = (transaccion: Transaccion) => {
   }
 
   return categoria;
+};
+
+const obtenerEtiquetaCortaFecha = (fecha: string) =>
+  `${fecha.slice(8, 10)}/${fecha.slice(5, 7)}`;
+
+const crearSegmentoDona = (
+  centroX: number,
+  centroY: number,
+  radioExterior: number,
+  radioInterior: number,
+  inicio: number,
+  fin: number,
+) => {
+  const punto = (radio: number, angulo: number) => ({
+    x: centroX + Math.cos(angulo) * radio,
+    y: centroY + Math.sin(angulo) * radio,
+  });
+  const exteriorInicio = punto(radioExterior, inicio);
+  const exteriorFin = punto(radioExterior, fin);
+  const interiorFin = punto(radioInterior, fin);
+  const interiorInicio = punto(radioInterior, inicio);
+  const arcoGrande = fin - inicio > Math.PI ? 1 : 0;
+
+  return [
+    `M ${exteriorInicio.x} ${exteriorInicio.y}`,
+    `A ${radioExterior} ${radioExterior} 0 ${arcoGrande} 1 ${exteriorFin.x} ${exteriorFin.y}`,
+    `L ${interiorFin.x} ${interiorFin.y}`,
+    `A ${radioInterior} ${radioInterior} 0 ${arcoGrande} 0 ${interiorInicio.x} ${interiorInicio.y}`,
+    "Z",
+  ].join(" ");
 };
 
 const obtenerEtiquetaFecha = (fecha: string | Date) => {
@@ -120,71 +198,199 @@ export default function ResumenStats({
 
   const [fechaInicio, setFechaInicio] = useState(haceUnMesDate);
   const [fechaFin, setFechaFin] = useState(hoyDate);
-  const [billeteraActivaId, setBilleteraActivaId] = useState<number | null>(
-    null,
-  );
+  const [rangoPersonalizadoActivo, setRangoPersonalizadoActivo] =
+    useState(false);
+  const [billeterasSeleccionadasIds, setBilleterasSeleccionadasIds] = useState<
+    number[]
+  >([]);
+  const [filtroFechaPreset, setFiltroFechaPreset] =
+    useState<FiltroFechaPreset>("todo");
+  const [tipoGrafico, setTipoGrafico] = useState<TipoGrafico>("velas");
+  const [categoriasSeleccionadas, setCategoriasSeleccionadas] = useState<
+    string[]
+  >([]);
+  const [tipoCategorias, setTipoCategorias] =
+    useState<TipoCategorias>("ambos");
+  const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
+  const [tipoCategoriasBorrador, setTipoCategoriasBorrador] =
+    useState<TipoCategorias>("ambos");
+  const [categoriasBorrador, setCategoriasBorrador] = useState<string[]>([]);
+  const [anchoContenedorGrafico, setAnchoContenedorGrafico] = useState(0);
 
   // Estados para el calendario
   const [showPicker, setShowPicker] = useState(false);
   const [tipoPicker, setTipoPicker] = useState<"inicio" | "fin">("inicio");
 
-  // Filtra transacciones asegurando que el formato de fecha sea correcto
   const transaccionesFiltradas = useMemo(() => {
-    const inicioStr = obtenerClaveFecha(fechaInicio);
-    const finStr = obtenerClaveFecha(fechaFin);
+    const ahora = new Date();
+    const hoyClave = obtenerClaveFecha(ahora);
+    const inicioSemana = new Date(ahora);
+    inicioSemana.setDate(inicioSemana.getDate() - 6);
+    const inicioSemanaClave = obtenerClaveFecha(inicioSemana);
+    const mesActual = hoyClave.slice(0, 7);
 
-    return transacciones.filter((t) => {
+    return transacciones.filter((transaccion) => {
+      if (transaccion.tipo.toLowerCase().trim() === "info") return false;
       if (
-        billeteraActivaId !== null &&
-        Number(t.billetera_id) !== billeteraActivaId
+        billeterasSeleccionadasIds.length > 0 &&
+        !billeterasSeleccionadasIds.includes(
+          Number(transaccion.billetera_id),
+        )
       ) {
         return false;
       }
 
-      const fechaCruda = t.fecha ?? t.created_at;
+      const fechaCruda = transaccion.fecha ?? transaccion.created_at;
       if (!fechaCruda) return false;
+      const fechaClave = obtenerClaveFechaTransaccion(fechaCruda);
+      if (!fechaClave) return false;
 
-      const fechaLimpia = obtenerClaveFechaTransaccion(fechaCruda);
+      if (rangoPersonalizadoActivo) {
+        const inicioStr = obtenerClaveFecha(fechaInicio);
+        const finStr = obtenerClaveFecha(fechaFin);
+        return fechaClave >= inicioStr && fechaClave <= finStr;
+      }
+
+      if (filtroFechaPreset === "hoy") return fechaClave === hoyClave;
+      if (filtroFechaPreset === "semana") {
+        return fechaClave >= inicioSemanaClave && fechaClave <= hoyClave;
+      }
+      if (filtroFechaPreset === "mes") {
+        return fechaClave.slice(0, 7) === mesActual;
+      }
+      return true;
+    });
+  }, [
+    transacciones,
+    billeterasSeleccionadasIds,
+    rangoPersonalizadoActivo,
+    fechaInicio,
+    fechaFin,
+    filtroFechaPreset,
+  ]);
+
+  const categoriasDisponibles = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          transaccionesFiltradas
+            .filter((item) => {
+              const tipo = item.tipo.toLowerCase().trim();
+              return tipo === "ingreso" || tipo === "gasto";
+            })
+            .map((item) => obtenerNombreCategoria(item)),
+        ),
+      ).sort((a, b) => a.localeCompare(b)),
+    [transaccionesFiltradas],
+  );
+
+  const datosProcesados: DatosProcesados = useMemo(() => {
+    const movimientos = transaccionesFiltradas.filter((item) => {
+      const tipo = item.tipo.toLowerCase().trim();
+      const coincideTipo =
+        tipoCategorias === "ambos" ||
+        (tipoCategorias === "gastos" && tipo === "gasto") ||
+        (tipoCategorias === "ingresos" && tipo === "ingreso");
+      const coincideCategoria =
+        categoriasSeleccionadas.length === 0 ||
+        categoriasSeleccionadas.includes(obtenerNombreCategoria(item));
       return (
-        fechaLimpia !== null &&
-        fechaLimpia >= inicioStr &&
-        fechaLimpia <= finStr
+        (tipo === "ingreso" || tipo === "gasto") &&
+        coincideTipo &&
+        coincideCategoria
       );
     });
-  }, [transacciones, fechaInicio, fechaFin, billeteraActivaId]);
+    const categoriaTotales: Record<string, number> = {};
 
-  const { totalIngresos, totalGastos, categoriasDesglose } = useMemo(() => {
-    let ing = 0;
-    let gas = 0;
-    const catMap: Record<string, number> = {};
+    movimientos.forEach((item) => {
+      const monto = Number(item.monto);
+      if (!Number.isFinite(monto)) return;
 
-    transaccionesFiltradas.forEach((t) => {
-      const montoNum = Number(t.monto) || 0;
-      const tipoLimpio = t.tipo.toLowerCase().trim();
-
-      if (tipoLimpio === "ingreso") {
-        ing += montoNum;
-      } else if (tipoLimpio === "gasto") {
-        gas += montoNum;
-        const catNombre = obtenerNombreCategoria(t);
-        catMap[catNombre] = (catMap[catNombre] || 0) + montoNum;
-      }
+      const montoAbsoluto = Math.abs(monto);
+      const categoria = obtenerNombreCategoria(item);
+      categoriaTotales[categoria] =
+        (categoriaTotales[categoria] || 0) + montoAbsoluto;
     });
 
-    const desgloseArray = Object.keys(catMap)
-      .map((cat) => ({
-        categoria: cat,
-        monto: catMap[cat],
-        porcentaje: gas > 0 ? ((catMap[cat] / gas) * 100).toFixed(1) : "0",
+    const totalSeleccionado = Object.values(categoriaTotales).reduce(
+      (total, monto) => total + monto,
+      0,
+    );
+    const categoriasDesglose = Object.entries(categoriaTotales)
+      .map(([categoria, monto]) => ({
+        categoria,
+        monto,
+        porcentaje:
+          totalSeleccionado > 0
+            ? ((monto / totalSeleccionado) * 100).toFixed(1)
+            : "0",
       }))
       .sort((a, b) => b.monto - a.monto);
 
-    return {
-      totalIngresos: ing,
-      totalGastos: gas,
-      categoriasDesglose: desgloseArray,
-    };
-  }, [transaccionesFiltradas]);
+    return { movimientos, categoriasDesglose };
+  }, [
+    transaccionesFiltradas,
+    categoriasSeleccionadas,
+    tipoCategorias,
+  ]);
+
+  const {
+    movimientos,
+    categoriasDesglose,
+  } = datosProcesados;
+
+  const velasDiarias = useMemo(() => {
+    const eventos = movimientos
+      .map((item, indice) => {
+        const fechaCruda = item.fecha ?? item.created_at;
+        if (!fechaCruda) return null;
+        const fecha = obtenerClaveFechaTransaccion(fechaCruda);
+        const monto = Number(item.monto);
+        const tipo = item.tipo.toLowerCase().trim();
+        if (
+          !fecha ||
+          !Number.isFinite(monto) ||
+          (tipo !== "ingreso" && tipo !== "gasto")
+        ) {
+          return null;
+        }
+        const instante = Date.parse(fechaCruda);
+        return {
+          fecha,
+          instante: Number.isFinite(instante) ? instante : indice,
+          indice,
+          delta: (tipo === "ingreso" ? 1 : -1) * Math.abs(monto),
+        };
+      })
+      .filter((evento): evento is NonNullable<typeof evento> => evento !== null)
+      .sort(
+        (a, b) =>
+          a.fecha.localeCompare(b.fecha) ||
+          a.instante - b.instante ||
+          a.indice - b.indice,
+      );
+
+    let balance = 0;
+    const velas: VelaDiaria[] = [];
+    eventos.forEach((evento) => {
+      let vela = velas[velas.length - 1];
+      if (!vela || vela.fecha !== evento.fecha) {
+        vela = {
+          fecha: evento.fecha,
+          open: balance,
+          high: balance,
+          low: balance,
+          close: balance,
+        };
+        velas.push(vela);
+      }
+      balance += evento.delta;
+      vela.high = Math.max(vela.high, balance);
+      vela.low = Math.min(vela.low, balance);
+      vela.close = balance;
+    });
+    return velas;
+  }, [movimientos]);
 
   const datosGrafico = useMemo(
     () =>
@@ -197,29 +403,284 @@ export default function ResumenStats({
       })),
     [categoriasDesglose],
   );
-  const anchoGrafico = Math.min(anchoPantalla - 64, 420);
+  const anchoGrafico = Math.max(
+    1,
+    anchoContenedorGrafico || Math.min(anchoPantalla - 64, 420),
+  );
   const altoGrafico = 220;
-  const etiquetasPorcentaje = useMemo(() => {
-    const radioEtiqueta = (altoGrafico / 2.5) * 0.62;
+  const totalGrafico = categoriasDesglose.reduce(
+    (total, categoria) => total + categoria.monto,
+    0,
+  );
+  const datosGraficoPositivos = datosGrafico.filter(
+    (item) => item.population > 0,
+  );
+  const hayDatosParaGrafico = velasDiarias.length > 0;
 
-    return categoriasDesglose.map((categoria, index) => {
-      const proporcion = totalGastos > 0 ? categoria.monto / totalGastos : 0;
-      const anguloInicio = categoriasDesglose
-        .slice(0, index)
-        .reduce(
-          (angulo, anterior) =>
-            angulo + (anterior.monto / totalGastos) * 2 * Math.PI,
-          0,
-        );
-      const anguloMedio = anguloInicio + proporcion * Math.PI;
+  const renderizarGrafico = () => {
+    if (tipoGrafico === "velas") {
+      const margen = { izquierda: 10, derecha: 64, arriba: 18, abajo: 32 };
+      const anchoArea = Math.max(1, anchoGrafico - margen.izquierda - margen.derecha);
+      const altoArea = altoGrafico - margen.arriba - margen.abajo;
+      const valores = velasDiarias.flatMap((vela) => [vela.low, vela.high]);
+      let minimo = Math.min(...valores);
+      let maximo = Math.max(...valores);
+      if (minimo === maximo) {
+        const espacio = Math.max(1, Math.abs(minimo) * 0.05);
+        minimo -= espacio;
+        maximo += espacio;
+      }
+      const rango = maximo - minimo;
+      const yDeValor = (valor: number) =>
+        margen.arriba + ((maximo - valor) / rango) * altoArea;
+      const paso = anchoArea / velasDiarias.length;
+      const anchoCuerpo = Math.max(2, Math.min(13, paso * 0.55));
+      const cantidadEtiquetas = Math.min(6, velasDiarias.length);
+      const indicesEtiquetas = Array.from(
+        new Set(
+          Array.from({ length: cantidadEtiquetas }, (_, indice) =>
+            Math.round(
+              (indice * (velasDiarias.length - 1)) /
+                Math.max(1, cantidadEtiquetas - 1),
+            ),
+          ),
+        ),
+      );
+      const ultimaVela = velasDiarias[velasDiarias.length - 1];
+      const colorUltimaVela = ultimaVela.close >= ultimaVela.open ? "#10b981" : "#ef4444";
+      const niveles = Array.from({ length: 5 }, (_, indice) =>
+        maximo - (rango * indice) / 4,
+      );
 
-      return {
-        texto: `${Math.round(proporcion * 100)}%`,
-        x: anchoGrafico / 2 + Math.sin(anguloMedio) * radioEtiqueta,
-        y: altoGrafico / 2 - Math.cos(anguloMedio) * radioEtiqueta,
-      };
-    });
-  }, [categoriasDesglose, anchoGrafico, totalGastos]);
+      return (
+        <Svg width={anchoGrafico} height={altoGrafico}>
+          {niveles.map((nivel, indice) => {
+            const y = yDeValor(nivel);
+            return (
+              <Fragment key={`nivel-${indice}`}>
+                <Line
+                  x1={margen.izquierda}
+                  y1={y}
+                  x2={anchoGrafico - margen.derecha}
+                  y2={y}
+                  stroke="#94a3b8"
+                  strokeOpacity={0.14}
+                  strokeWidth={1}
+                />
+                <SvgText
+                  x={anchoGrafico - 4}
+                  y={y + 3}
+                  fill="#94a3b8"
+                  fillOpacity={0.8}
+                  fontSize={8}
+                  textAnchor="end"
+                >
+                  {`S/ ${nivel.toFixed(0)}`}
+                </SvgText>
+              </Fragment>
+            );
+          })}
+          {indicesEtiquetas.map((indice) => {
+            const x = margen.izquierda + paso * (indice + 0.5);
+            return (
+              <Line
+                key={`rejilla-${velasDiarias[indice].fecha}`}
+                x1={x}
+                y1={margen.arriba}
+                x2={x}
+                y2={margen.arriba + altoArea}
+                stroke="#94a3b8"
+                strokeOpacity={0.1}
+                strokeWidth={1}
+              />
+            );
+          })}
+          <Line
+            x1={margen.izquierda}
+            y1={yDeValor(ultimaVela.close)}
+            x2={anchoGrafico - margen.derecha + 3}
+            y2={yDeValor(ultimaVela.close)}
+            stroke={colorUltimaVela}
+            strokeOpacity={0.55}
+            strokeDasharray="3 4"
+            strokeWidth={1}
+          />
+          {velasDiarias.map((vela, indice) => {
+            const x = margen.izquierda + paso * (indice + 0.5);
+            const color = vela.close >= vela.open ? "#10b981" : "#ef4444";
+            const yOpen = yDeValor(vela.open);
+            const yClose = yDeValor(vela.close);
+            return (
+              <Fragment key={vela.fecha}>
+                <Line
+                  x1={x}
+                  y1={yDeValor(vela.high)}
+                  x2={x}
+                  y2={yDeValor(vela.low)}
+                  stroke={color}
+                  strokeWidth={1.5}
+                />
+                <Rect
+                  x={x - anchoCuerpo / 2}
+                  y={Math.min(yOpen, yClose)}
+                  width={anchoCuerpo}
+                  height={Math.max(2, Math.abs(yClose - yOpen))}
+                  fill={color}
+                  rx={1}
+                />
+              </Fragment>
+            );
+          })}
+          {indicesEtiquetas.map((indice) => {
+            const x = margen.izquierda + paso * (indice + 0.5);
+            return (
+              <SvgText
+                key={`fecha-${velasDiarias[indice].fecha}`}
+                x={x}
+                y={altoGrafico - 7}
+                fill="#cbd5e1"
+                fontSize={9}
+                textAnchor="middle"
+              >
+                {obtenerEtiquetaCortaFecha(velasDiarias[indice].fecha)}
+              </SvgText>
+            );
+          })}
+          <Rect
+            x={anchoGrafico - margen.derecha + 2}
+            y={Math.max(margen.arriba, Math.min(margen.arriba + altoArea - 19, yDeValor(ultimaVela.close) - 9))}
+            width={58}
+            height={18}
+            rx={7}
+            fill={colorUltimaVela}
+          />
+          <SvgText
+            x={anchoGrafico - margen.derecha + 31}
+            y={Math.max(margen.arriba + 12, Math.min(margen.arriba + altoArea - 7, yDeValor(ultimaVela.close) + 3))}
+            fill="#ffffff"
+            fontSize={8}
+            fontWeight="bold"
+            textAnchor="middle"
+          >
+            {`S/ ${ultimaVela.close.toFixed(2)}`}
+          </SvgText>
+        </Svg>
+      );
+    }
+
+    if (tipoGrafico === "dona") {
+      const centroX = anchoGrafico / 2;
+      const centroY = altoGrafico / 2;
+      const radioExterior = Math.min(82, anchoGrafico * 0.3);
+      const radioInterior = radioExterior * 0.63;
+      let anguloActual = -Math.PI / 2;
+
+      return (
+        <View style={styles.donaContainer}>
+          <Svg width={anchoGrafico} height={altoGrafico}>
+            {datosGraficoPositivos.length === 1 ? (
+              <Circle
+                cx={centroX}
+                cy={centroY}
+                r={radioExterior}
+                fill={datosGraficoPositivos[0].color}
+              />
+            ) : (
+              datosGraficoPositivos.map((item) => {
+                const inicio = anguloActual;
+                const fin = inicio + (item.population / totalGrafico) * 2 * Math.PI;
+                anguloActual = fin;
+                return (
+                  <Path
+                    key={item.name}
+                    d={crearSegmentoDona(
+                      centroX,
+                      centroY,
+                      radioExterior,
+                      radioInterior,
+                      inicio,
+                      fin,
+                    )}
+                    fill={item.color}
+                  />
+                );
+              })
+            )}
+            <Circle cx={centroX} cy={centroY} r={radioInterior} fill={tema.cardBg} />
+          </Svg>
+          <View style={styles.donaCentro}>
+            <Text style={styles.donaTextoTotal}>Total</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={styles.donaMontoTotal}>
+              S/ {totalGrafico.toFixed(2)}
+            </Text>
+          </View>
+        </View>
+      );
+    }
+
+    const margenIzquierdo = 32;
+    const margenSuperior = 32;
+    const margenInferior = 50;
+    const anchoContenido = Math.max(anchoGrafico, datosGraficoPositivos.length * 48);
+    const anchoArea = anchoContenido - margenIzquierdo - 8;
+    const altoArea = altoGrafico - margenSuperior - margenInferior;
+    const baseY = margenSuperior + altoArea;
+    const maximo = Math.max(...datosGraficoPositivos.map((item) => item.population), 1);
+    const espacio = anchoArea / Math.max(1, datosGraficoPositivos.length);
+    const anchoBarra = Math.min(34, espacio * 0.58);
+
+    return (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Svg width={anchoContenido} height={altoGrafico}>
+          <Line
+            x1={margenIzquierdo}
+            y1={baseY}
+            x2={anchoContenido - 8}
+            y2={baseY}
+            stroke="#64748b"
+            strokeWidth={1}
+          />
+          {datosGraficoPositivos.map((item, index) => {
+            const altoBarra = (item.population / maximo) * altoArea;
+            const x = margenIzquierdo + espacio * index + (espacio - anchoBarra) / 2;
+            const y = baseY - altoBarra;
+            return (
+              <Fragment key={item.name}>
+                <Rect
+                  x={x}
+                  y={y}
+                  width={anchoBarra}
+                  height={altoBarra}
+                  rx={4}
+                  fill={item.color}
+                />
+                <SvgText
+                  x={x + anchoBarra / 2}
+                  y={Math.max(14, y - 6)}
+                  fill="#ffffff"
+                  fontSize={9}
+                  textAnchor="middle"
+                >
+                  {item.population.toFixed(0)}
+                </SvgText>
+                <SvgText
+                  x={x + anchoBarra / 2}
+                  y={baseY + 20}
+                  fill="#cbd5e1"
+                  fontSize={9}
+                  textAnchor="middle"
+                >
+                  {item.name.length > 9
+                    ? `${item.name.slice(0, 8)}…`
+                    : item.name}
+                </SvgText>
+              </Fragment>
+            );
+          })}
+        </Svg>
+      </ScrollView>
+    );
+  };
 
   // Manejador del calendario
   const onChangeDate = (event: any, selectedDate?: Date) => {
@@ -239,6 +700,7 @@ export default function ResumenStats({
         );
       } else {
         setFechaInicio(selectedDate);
+        setRangoPersonalizadoActivo(true);
       }
     } else {
       if (selectedDate < fechaInicio) {
@@ -248,8 +710,35 @@ export default function ResumenStats({
         );
       } else {
         setFechaFin(selectedDate);
+        setRangoPersonalizadoActivo(true);
       }
     }
+  };
+
+  const seleccionarPeriodo = (periodo: FiltroFechaPreset) => {
+    setFiltroFechaPreset(periodo);
+    setRangoPersonalizadoActivo(false);
+  };
+
+  const abrirFiltrosAvanzados = () => {
+    setTipoCategoriasBorrador(tipoCategorias);
+    setCategoriasBorrador(categoriasSeleccionadas);
+    setFiltrosAbiertos(true);
+  };
+
+  const limpiarFiltrosAvanzados = () => {
+    setTipoCategoriasBorrador("ambos");
+    setCategoriasBorrador([]);
+  };
+
+  const restablecerFiltros = () => {
+    setBilleterasSeleccionadasIds([]);
+    seleccionarPeriodo("todo");
+    setCategoriasSeleccionadas([]);
+    setTipoCategorias("ambos");
+    setCategoriasBorrador([]);
+    setTipoCategoriasBorrador("ambos");
+    setShowPicker(false);
   };
 
   const abrirPicker = (tipo: "inicio" | "fin") => {
@@ -258,6 +747,8 @@ export default function ResumenStats({
   };
 
   const formatearFecha = (fecha: Date) => obtenerEtiquetaFecha(fecha);
+  const filtrosActivos =
+    tipoCategorias !== "ambos" || categoriasSeleccionadas.length > 0;
 
   return (
     <ScrollView
@@ -279,19 +770,22 @@ export default function ResumenStats({
             styles.chipBilletera,
             {
               backgroundColor:
-                billeteraActivaId === null ? tema.primario : tema.inputBg,
+                billeterasSeleccionadasIds.length === 0
+                  ? tema.primario
+                  : tema.inputBg,
               borderColor:
-                billeteraActivaId === null ? tema.primario : tema.bordeColor,
+                billeterasSeleccionadasIds.length === 0
+                  ? tema.primario
+                  : tema.bordeColor,
             },
           ]}
-          onPress={() => setBilleteraActivaId(null)}
+          onPress={() => setBilleterasSeleccionadasIds([])}
         >
           <Text style={styles.textoChipBilletera}>🌐 Todo</Text>
         </TouchableOpacity>
         {billeteras.map((billetera) => {
           const billeteraId = Number(billetera.id);
-          const activa = billeteraActivaId === billeteraId;
-          const colorBilletera = billetera.color || tema.primario;
+          const activa = billeterasSeleccionadasIds.includes(billeteraId);
 
           return (
             <TouchableOpacity
@@ -299,15 +793,48 @@ export default function ResumenStats({
               style={[
                 styles.chipBilletera,
                 {
-                  backgroundColor: activa ? colorBilletera : tema.inputBg,
-                  borderColor: activa ? colorBilletera : tema.bordeColor,
+                  backgroundColor: activa ? tema.primario : tema.inputBg,
+                  borderColor: activa ? tema.primario : tema.bordeColor,
                 },
               ]}
-              onPress={() => setBilleteraActivaId(billeteraId)}
+              onPress={() =>
+                setBilleterasSeleccionadasIds((seleccionadas) =>
+                  seleccionadas.includes(billeteraId)
+                    ? seleccionadas.filter((id) => id !== billeteraId)
+                    : [...seleccionadas, billeteraId],
+                )
+              }
             >
               <Text style={styles.textoChipBilletera}>
                 {billetera.emoji || "👛"} {billetera.nombre}
               </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
+      <Text style={[styles.labelSub, { color: "#ffffff" }]}>Período</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filtroBilleteras}
+      >
+        {OPCIONES_PERIODO.map((opcion) => {
+          const activo =
+            !rangoPersonalizadoActivo && filtroFechaPreset === opcion.id;
+          return (
+            <TouchableOpacity
+              key={opcion.id}
+              style={[
+                styles.chipBilletera,
+                {
+                  backgroundColor: activo ? tema.primario : tema.inputBg,
+                  borderColor: activo ? tema.primario : tema.bordeColor,
+                },
+              ]}
+              onPress={() => seleccionarPeriodo(opcion.id)}
+            >
+              <Text style={styles.textoChipBilletera}>{opcion.etiqueta}</Text>
             </TouchableOpacity>
           );
         })}
@@ -320,12 +847,15 @@ export default function ResumenStats({
           { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
         ]}
       >
+        <Text style={[styles.labelSub, { color: "#ffffff" }]}>
+          Rango personalizado (opcional)
+        </Text>
         <View style={styles.filaFechas}>
           <TouchableOpacity
             style={styles.botonFecha}
             onPress={() => abrirPicker("inicio")}
           >
-            <Text style={[styles.labelSub, { color: "#ffffff" }]}>Desde</Text>
+            <Text style={[styles.labelSub, { color: "#ffffff" }]}>DESDE</Text>
             <Text style={[styles.textoFecha, { color: tema.primario }]}>
               {formatearFecha(fechaInicio)}
             </Text>
@@ -337,7 +867,7 @@ export default function ResumenStats({
             style={styles.botonFecha}
             onPress={() => abrirPicker("fin")}
           >
-            <Text style={[styles.labelSub, { color: "#ffffff" }]}>Hasta</Text>
+            <Text style={[styles.labelSub, { color: "#ffffff" }]}>HASTA</Text>
             <Text style={[styles.textoFecha, { color: tema.primario }]}>
               {formatearFecha(fechaFin)}
             </Text>
@@ -355,130 +885,231 @@ export default function ResumenStats({
         />
       )}
 
-      {/* TARJETA DE BALANCE */}
       <View
         style={[
           styles.card,
           { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
         ]}
       >
-        <View style={styles.rowBalance}>
-          <View>
-            <Text style={[styles.labelSub, { color: "#ffffff" }]}>
-              Total Ingresos
-            </Text>
-            <Text style={[styles.montoBalance, { color: "#22c55e" }]}>
-              +S/ {totalIngresos.toFixed(2)}
-            </Text>
-          </View>
-          <View>
-            <Text style={[styles.labelSub, { color: "#ffffff" }]}>
-              Total Gastos
-            </Text>
-            <Text style={[styles.montoBalance, { color: "#ef4444" }]}>
-              -S/ {totalGastos.toFixed(2)}
-            </Text>
-          </View>
+        <View style={styles.encabezadoGrafico}>
+          <Text style={[styles.subtitulo, styles.tituloGrafico, { color: "#ffffff" }]}>
+            Resumen del gráfico
+          </Text>
+          <TouchableOpacity
+            accessibilityLabel="Abrir filtros avanzados"
+            accessibilityRole="button"
+            style={[styles.botonFiltros, { backgroundColor: tema.inputBg }]}
+            onPress={abrirFiltrosAvanzados}
+          >
+            <Text style={styles.puntosFiltros}>⋮</Text>
+            {filtrosActivos && <View style={styles.insigniaFiltro} />}
+          </TouchableOpacity>
         </View>
-      </View>
-
-      {/* ESTADO VACÍO O BARRAS DE CATEGORÍAS */}
-      {transaccionesFiltradas.length === 0 ||
-      (totalIngresos === 0 && totalGastos === 0) ? (
-        <View
-          style={[
-            styles.cardVacio,
-            { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
-          ]}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filtroBilleteras}
         >
-          <Text style={styles.emojiTriste}>🕸️</Text>
-          <Text style={[styles.textoVacioTitulo, { color: "#ffffff" }]}>
-            No hay nada que mostrar
-          </Text>
-          <Text style={styles.textoVacioSub}>
-            No se encontraron movimientos en este rango de fechas.
-          </Text>
-        </View>
-      ) : (
+          {OPCIONES_GRAFICO.map((opcion) => {
+            const activo = tipoGrafico === opcion.id;
+            return (
+              <TouchableOpacity
+                key={opcion.id}
+                style={[
+                  styles.chipGrafico,
+                  {
+                    backgroundColor: activo ? tema.primario : tema.inputBg,
+                    borderColor: activo ? tema.primario : tema.bordeColor,
+                  },
+                ]}
+                onPress={() => setTipoGrafico(opcion.id)}
+              >
+                <Text style={styles.textoChipBilletera}>{opcion.etiqueta}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
         <View
-          style={[
-            styles.card,
-            { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
-          ]}
+          style={styles.graficoContainer}
+          onLayout={(evento) => {
+            const ancho = evento.nativeEvent.layout.width;
+            if (ancho > 0 && ancho !== anchoContenedorGrafico) {
+              setAnchoContenedorGrafico(ancho);
+            }
+          }}
         >
-          <Text style={[styles.subtitulo, { color: "#ffffff" }]}>
-            Gastos por Categoría
-          </Text>
-          {datosGrafico.length === 0 ? (
-            <Text style={styles.textoVacioSub}>
-              No hay gastos en este rango de fechas.
-            </Text>
+          {!hayDatosParaGrafico ? (
+            <View style={styles.estadoVacioGrafico}>
+              <Text style={[styles.textoVacioTitulo, { color: "#ffffff" }]}>
+                Sin movimientos para este filtro
+              </Text>
+              <TouchableOpacity
+                style={[styles.botonRestablecer, { backgroundColor: tema.primario }]}
+                onPress={restablecerFiltros}
+              >
+                <Text style={styles.textoBotonRestablecer}>Limpiar filtros</Text>
+              </TouchableOpacity>
+            </View>
           ) : (
             <>
-              <View style={styles.graficoContainer}>
-                <PieChart
-                  data={datosGrafico}
-                  width={anchoGrafico}
-                  height={altoGrafico}
-                  accessor="population"
-                  backgroundColor="transparent"
-                  paddingLeft="0"
-                  center={[anchoGrafico / 4, 0]}
-                  hasLegend={false}
-                  chartConfig={{
-                    color: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-                  }}
-                />
-                <Svg
-                  width={anchoGrafico}
-                  height={altoGrafico}
-                  style={styles.etiquetasGrafico}
-                >
-                  {etiquetasPorcentaje.map((etiqueta, index) => (
-                    <SvgText
-                      key={`${categoriasDesglose[index].categoria}-porcentaje`}
-                      x={etiqueta.x}
-                      y={etiqueta.y}
-                      fill="#ffffff"
-                      fontSize={10}
-                      fontWeight="bold"
-                      textAnchor="middle"
-                      alignmentBaseline="middle"
-                    >
-                      {etiqueta.texto}
-                    </SvgText>
-                  ))}
-                </Svg>
-              </View>
-              {categoriasDesglose.map((cat, index) => (
-                <View key={cat.categoria} style={styles.catItem}>
-                  <View style={styles.catHeader}>
-                    <View style={styles.catLabel}>
-                      <View
-                        style={[
-                          styles.leyendaColor,
-                          {
-                            backgroundColor:
-                              COLORES_CATEGORIAS[
-                                index % COLORES_CATEGORIAS.length
-                              ],
-                          },
-                        ]}
-                      />
-                      <Text style={[styles.catNombre, { color: "#ffffff" }]}>
-                        {cat.categoria}
-                      </Text>
+              {renderizarGrafico()}
+              {categoriasDesglose.length > 0 && (
+                <View style={styles.listaDesglose}>
+                  {categoriasDesglose.map((categoria, index) => (
+                    <View key={categoria.categoria} style={styles.catItem}>
+                      <View style={styles.catHeader}>
+                        <View style={styles.catLabel}>
+                          <View
+                            style={[
+                              styles.leyendaColor,
+                              { backgroundColor: datosGrafico[index].color },
+                            ]}
+                          />
+                          <Text style={[styles.catNombre, { color: "#ffffff" }]}>
+                            {categoria.categoria}
+                          </Text>
+                        </View>
+                        <Text style={[styles.catMonto, { color: "#ffffff" }]}>
+                          S/ {categoria.monto.toFixed(2)} · {categoria.porcentaje}%
+                        </Text>
+                      </View>
                     </View>
-                    <Text style={[styles.catMonto, { color: "#ffffff" }]}>
-                      S/ {cat.monto.toFixed(2)}
-                    </Text>
-                  </View>
+                  ))}
                 </View>
-              ))}
+              )}
             </>
           )}
         </View>
-      )}
+      </View>
+
+      <Modal
+        visible={filtrosAbiertos}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFiltrosAbiertos(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalFiltros,
+              { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
+            ]}
+          >
+            <View style={styles.encabezadoModal}>
+              <Text style={[styles.subtitulo, { color: "#ffffff" }]}>
+                Filtrado avanzado
+              </Text>
+              <TouchableOpacity
+                accessibilityLabel="Cerrar filtros avanzados"
+                onPress={() => setFiltrosAbiertos(false)}
+              >
+                <Text style={styles.botonCerrarModal}>×</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView
+              style={styles.contenidoModal}
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={[styles.labelSub, styles.tituloSeccionFiltro, { color: "#ffffff" }]}>
+                Tipos de movimiento
+              </Text>
+              <View style={styles.filaChips}>
+                {OPCIONES_TIPO_CATEGORIAS.map((opcion) => {
+                  const activo = tipoCategoriasBorrador === opcion.id;
+                  return (
+                    <TouchableOpacity
+                      key={opcion.id}
+                      style={[
+                        styles.chipBilletera,
+                        {
+                          backgroundColor: activo ? tema.primario : tema.inputBg,
+                          borderColor: activo ? tema.primario : tema.bordeColor,
+                        },
+                      ]}
+                      onPress={() => setTipoCategoriasBorrador(opcion.id)}
+                    >
+                      <Text style={styles.textoChipBilletera}>
+                        {opcion.etiqueta}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <Text style={[styles.labelSub, styles.tituloSeccionFiltro, { color: "#ffffff" }]}>
+                Categorías
+              </Text>
+              <View style={styles.filaChips}>
+                <TouchableOpacity
+                  style={[
+                    styles.chipBilletera,
+                    {
+                      backgroundColor:
+                        categoriasBorrador.length === 0
+                          ? tema.primario
+                          : tema.inputBg,
+                      borderColor:
+                        categoriasBorrador.length === 0
+                          ? tema.primario
+                          : tema.bordeColor,
+                    },
+                  ]}
+                  onPress={() => setCategoriasBorrador([])}
+                >
+                  <Text style={styles.textoChipBilletera}>Todas</Text>
+                </TouchableOpacity>
+                {categoriasDisponibles.map((categoria) => {
+                  const activa = categoriasBorrador.includes(categoria);
+                  return (
+                    <TouchableOpacity
+                      key={categoria}
+                      style={[
+                        styles.chipBilletera,
+                        {
+                          backgroundColor: activa ? tema.primario : tema.inputBg,
+                          borderColor: activa ? tema.primario : tema.bordeColor,
+                        },
+                      ]}
+                      onPress={() =>
+                        setCategoriasBorrador((seleccionadas) =>
+                          seleccionadas.includes(categoria)
+                            ? seleccionadas.filter((item) => item !== categoria)
+                            : [...seleccionadas, categoria],
+                        )
+                      }
+                    >
+                      <Text style={styles.textoChipBilletera}>{categoria}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
+            <View style={styles.accionesModal}>
+              <TouchableOpacity
+                style={[styles.botonModal, { backgroundColor: tema.inputBg }]}
+                onPress={limpiarFiltrosAvanzados}
+              >
+                <Text style={styles.textoBotonRestablecer}>Limpiar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.botonModal, { backgroundColor: tema.inputBg }]}
+                onPress={() => setFiltrosAbiertos(false)}
+              >
+                <Text style={styles.textoBotonRestablecer}>Cerrar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.botonModal, { backgroundColor: tema.primario }]}
+                onPress={() => {
+                  setTipoCategorias(tipoCategoriasBorrador);
+                  setCategoriasSeleccionadas(categoriasBorrador);
+                  setFiltrosAbiertos(false);
+                }}
+              >
+                <Text style={styles.textoBotonRestablecer}>Aplicar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -490,6 +1121,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingBottom: 12,
   },
+  filaChips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+  },
   chipBilletera: {
     borderWidth: 1,
     borderRadius: 20,
@@ -500,11 +1136,76 @@ const styles = StyleSheet.create({
   textoChipBilletera: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
   subtitulo: { fontSize: 16, fontWeight: "bold", marginBottom: 14 },
   card: { padding: 16, borderRadius: 16, borderWidth: 1, marginBottom: 16 },
-  rowBalance: { flexDirection: "row", justifyContent: "space-between" },
+  encabezadoGrafico: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  tituloGrafico: { marginBottom: 0 },
+  botonFiltros: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  puntosFiltros: { color: "#ffffff", fontSize: 24, lineHeight: 27 },
+  insigniaFiltro: {
+    position: "absolute",
+    top: 5,
+    right: 5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#f59e0b",
+    borderWidth: 1,
+    borderColor: "#ffffff",
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: "center",
+    padding: 20,
+    backgroundColor: "rgba(0, 0, 0, 0.65)",
+  },
+  modalFiltros: {
+    width: "100%",
+    maxWidth: 480,
+    maxHeight: "85%",
+    alignSelf: "center",
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 18,
+  },
+  encabezadoModal: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  botonCerrarModal: { color: "#ffffff", fontSize: 28, lineHeight: 30 },
+  contenidoModal: { flexGrow: 0, maxHeight: "65%", marginVertical: 8 },
+  tituloSeccionFiltro: { marginTop: 10, marginBottom: 10 },
+  accionesModal: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 8,
+  },
+  botonModal: {
+    flex: 1,
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  estadoVacioGrafico: {
+    minHeight: 190,
+    alignItems: "center",
+    justifyContent: "center",
+    width: "100%",
+  },
   labelSub: { color: "#94a3b8", fontSize: 12, marginBottom: 4 },
-  montoBalance: { fontSize: 18, fontWeight: "bold" },
 
-  // Estilos del Filtro de Fechas
   cardFechas: {
     padding: 12,
     borderRadius: 16,
@@ -520,25 +1221,54 @@ const styles = StyleSheet.create({
   botonFecha: { alignItems: "center" },
   textoFecha: { fontSize: 16, fontWeight: "bold", marginTop: 2 },
 
-  // Estado vacío
-  cardVacio: {
-    padding: 30,
-    borderRadius: 16,
-    borderWidth: 1,
-    alignItems: "center",
-    marginTop: 10,
-  },
-  emojiTriste: { fontSize: 45, marginBottom: 10 },
   textoVacioTitulo: { fontSize: 18, fontWeight: "bold", marginBottom: 6 },
-  textoVacioSub: { color: "#94a3b8", fontSize: 13, textAlign: "center" },
+  botonRestablecer: {
+    marginTop: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  textoBotonRestablecer: {
+    color: "#ffffff",
+    fontSize: 14,
+    fontWeight: "bold",
+  },
+  chipGrafico: {
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    marginRight: 7,
+  },
   graficoContainer: {
+    width: "100%",
     alignItems: "center",
     justifyContent: "center",
     alignSelf: "center",
   },
-  etiquetasGrafico: { position: "absolute", top: 0, left: 0 },
-
-  // Barras
+  listaDesglose: { width: "100%", marginTop: 14 },
+  donaContainer: {
+    width: "100%",
+    height: 220,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  donaCentro: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  donaTextoTotal: { color: "#94a3b8", fontSize: 12 },
+  donaMontoTotal: {
+    color: "#ffffff",
+    fontSize: 13,
+    fontWeight: "bold",
+    marginTop: 2,
+  },
   catItem: { marginBottom: 12 },
   catHeader: {
     flexDirection: "row",
