@@ -1,8 +1,14 @@
-import DateTimePicker from "@react-native-community/datetimepicker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import {
+  type ComponentRef,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Animated,
   Image,
@@ -23,6 +29,8 @@ import AlertaTemada, {
   type AlertaTemadaTipo,
 } from "../components/AlertaTemada";
 import LoginScreen from "../components/LoginScreen";
+import ProductTour, { type ProductTourTarget } from "../components/ProductTour";
+import WalletColorPicker from "../components/WalletColorPicker";
 import { useDailyMovementReminder } from "../hooks/use-daily-movement-reminder";
 import ResumenStats from "./resumen";
 
@@ -55,6 +63,8 @@ const TEMAS = {
   obsidian: {
     nombre: "Obsidian Pro",
     primario: "#6366F1",
+    botonCancelarBg: "#4338CA",
+    headerBg: "#07090F",
     fondoHeader: "#131A26",
     fondoApp: "#0B0F17",
     cardBg: "#131A26",
@@ -67,6 +77,8 @@ const TEMAS = {
   emerald: {
     nombre: "Emerald Vault",
     primario: "#10b981",
+    botonCancelarBg: "#047857",
+    headerBg: "#061310",
     fondoHeader: "#0F2420",
     fondoApp: "#081412",
     cardBg: "#0F2420",
@@ -79,6 +91,8 @@ const TEMAS = {
   light: {
     nombre: "Clean Light",
     primario: "#4F46E5",
+    botonCancelarBg: "#3730A3",
+    headerBg: "#EEF1F5",
     fondoHeader: "#FFFFFF",
     fondoApp: "#F4F6F9",
     cardBg: "#FFFFFF",
@@ -91,34 +105,7 @@ const TEMAS = {
 };
 
 const CLAVE_TUTORIAL_VISTO = "umoney_tutorial_visto";
-const PASOS_TUTORIAL = [
-  {
-    titulo: "Bienvenido a UMoney",
-    texto:
-      "Tu dinero organizado en un solo lugar: ingresos, gastos, múltiples billeteras y metas de ahorro.",
-  },
-  {
-    titulo: "Inicio y Billeteras",
-    texto:
-      "Crea espacios como Principal o Trabajo. Mantén presionado un chip 1.5s para renombrar o eliminar. Usa Buscar para filtrar por tipo, categoría, fecha o monto.",
-  },
-  {
-    titulo: "Resumen Inteligente",
-    texto:
-      "Visualiza tu balance con gráficos de Velas, Dona y Barras. Toca ⋮ para filtrar por tipo de movimiento o categorías.",
-  },
-  {
-    titulo: "Ahorros (Chanchito)",
-    texto:
-      "Fija una meta y aporta desde cualquier billetera. Cada depósito muestra de qué espacio salió y al completar la meta el chanchito se reinicia a 0%.",
-  },
-  {
-    titulo: "Personaliza tu estilo",
-    texto:
-      "Cambia entre Obsidian Pro, Emerald Vault y Clean Light desde tu perfil (👤) cuando quieras.",
-  },
-];
-
+const CLAVE_TEMA_ACTUAL = "umoney_tema_actual";
 const formatearHora = (fecha?: string | null) => {
   if (!fecha) return "";
   const fechaTransaccion = new Date(fecha);
@@ -356,11 +343,23 @@ export default function HomeScreen() {
   // Guarda temporalmente la meta completada seleccionada para extraer
   const [metaParaExtraer, setMetaParaExtraer] = useState<any>(null);
 
-  const [temaActual, setTemaActual] = useState<keyof typeof TEMAS>("obsidian");
+  const [temaActual, setTemaActual] = useState<keyof typeof TEMAS>("light");
+  const [temaInicializado, setTemaInicializado] = useState(false);
+  const temaSeleccionadoManualmenteRef = useRef(false);
   const [modalColoresVisible, setModalColoresVisible] = useState(false);
   const [modalPerfilVisible, setModalPerfilVisible] = useState(false);
   const [modalTutorialVisible, setModalTutorialVisible] = useState(false);
   const [pasoTutorial, setPasoTutorial] = useState(0);
+  const [objetivoTour, setObjetivoTour] = useState<ProductTourTarget | null>(
+    null,
+  );
+  const objetivoBalanceRef = useRef<ComponentRef<typeof View>>(null);
+  const objetivoBilleterasRef = useRef<ComponentRef<typeof View>>(null);
+  const objetivoBuscarRef = useRef<ComponentRef<typeof View>>(null);
+  const objetivoPerfilRef = useRef<ComponentRef<typeof View>>(null);
+  const objetivoResumenRef = useRef<ComponentRef<typeof View>>(null);
+  const objetivoAhorrosRef = useRef<ComponentRef<typeof View>>(null);
+  const generacionMedicionTourRef = useRef(0);
   const tutorialVistoRef = useRef(false);
   const [alertaTemada, setAlertaTemada] = useState<{
     titulo: string;
@@ -376,6 +375,42 @@ export default function HomeScreen() {
   // Menú de los 3 puntitos superiores en Ahorros
   const [modalOpcionesAhorroVisible, setModalOpcionesAhorroVisible] =
     useState(false);
+
+  useEffect(() => {
+    let vigente = true;
+    AsyncStorage.getItem(CLAVE_TEMA_ACTUAL)
+      .then((temaGuardado) => {
+        if (!vigente) return;
+        if (
+          !temaSeleccionadoManualmenteRef.current &&
+          (temaGuardado === "obsidian" ||
+            temaGuardado === "emerald" ||
+            temaGuardado === "light")
+        ) {
+          setTemaActual(temaGuardado);
+        }
+        setTemaInicializado(true);
+      })
+      .catch((error: unknown) => {
+        console.error("No se pudo cargar el tema guardado:", error);
+        if (vigente && temaSeleccionadoManualmenteRef.current) {
+          setTemaInicializado(true);
+        }
+      });
+
+    return () => {
+      vigente = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!temaInicializado) return;
+    AsyncStorage.setItem(CLAVE_TEMA_ACTUAL, temaActual).catch(
+      (error: unknown) => {
+        console.error("No se pudo guardar el tema seleccionado:", error);
+      },
+    );
+  }, [temaActual, temaInicializado]);
 
   useEffect(() => {
     if (previousTab.current === tabActiva) return;
@@ -430,14 +465,15 @@ export default function HomeScreen() {
       botones?: BotonAlertaNativa[],
       tipo?: AlertaTemadaTipo,
     ) => {
-      const tipoInferido: AlertaTemadaTipo =
-        botones?.some((boton) => boton.style === "destructive")
-          ? "advertencia"
-          : /error|inválido|incompleto|insuficiente|no disponible|no se pudo|requerida|bloqueada/i.test(
-                titulo,
-              )
-            ? "error"
-            : "info";
+      const tipoInferido: AlertaTemadaTipo = botones?.some(
+        (boton) => boton.style === "destructive",
+      )
+        ? "advertencia"
+        : /error|inválido|incompleto|insuficiente|no disponible|no se pudo|requerida|bloqueada/i.test(
+              titulo,
+            )
+          ? "error"
+          : "info";
       setAlertaTemada({
         titulo,
         mensaje,
@@ -464,6 +500,7 @@ export default function HomeScreen() {
           tutorialVistoRef.current = true;
         } else if (vigente && !tutorialVistoRef.current) {
           setPasoTutorial(0);
+          setObjetivoTour(null);
           setModalTutorialVisible(true);
         }
       })
@@ -489,6 +526,7 @@ export default function HomeScreen() {
       await AsyncStorage.setItem(CLAVE_TUTORIAL_VISTO, "true");
       tutorialVistoRef.current = true;
       setModalTutorialVisible(false);
+      setObjetivoTour(null);
     } catch (error: unknown) {
       console.error("No se pudo guardar el estado del tutorial:", error);
       mostrarAlerta(
@@ -499,6 +537,44 @@ export default function HomeScreen() {
       );
     }
   };
+
+  useEffect(() => {
+    if (!modalTutorialVisible || cargandoSesion || !sesion) return;
+
+    const generacion = ++generacionMedicionTourRef.current;
+    const objetivoRef =
+      pasoTutorial === 0
+        ? objetivoBalanceRef
+        : pasoTutorial === 1
+          ? objetivoBilleterasRef
+          : pasoTutorial === 2
+            ? objetivoBuscarRef
+            : pasoTutorial === 3
+              ? objetivoPerfilRef
+              : pasoTutorial === 4
+                ? objetivoResumenRef
+                : objetivoAhorrosRef;
+    const frame = requestAnimationFrame(() => {
+      objetivoRef.current?.measureInWindow((x, y, width, height) => {
+        if (
+          generacion === generacionMedicionTourRef.current &&
+          width > 0 &&
+          height > 0
+        ) {
+          const yOffset =
+            Platform.OS === "android"
+              ? (StatusBar.currentHeight ?? insets.top)
+              : 0;
+          setObjetivoTour({ x, y: y + yOffset, width, height });
+        }
+      });
+    });
+
+    return () => {
+      generacionMedicionTourRef.current += 1;
+      cancelAnimationFrame(frame);
+    };
+  }, [cargandoSesion, insets.top, modalTutorialVisible, pasoTutorial, sesion]);
 
   const estiloTransicionPestana = {
     opacity: tabTransition,
@@ -601,7 +677,7 @@ export default function HomeScreen() {
 
     setNuevaBilleteraNombre(billeteraSeleccionada.nombre || "");
     setNuevaBilleteraEmoji(billeteraSeleccionada.emoji || "👛");
-    setNuevaBilleteraColor(billeteraSeleccionada.color || "");
+    setNuevaBilleteraColor(billeteraSeleccionada.color || tema.primario);
     setModalOpcionesBilleteraVisible(false);
     setModalBilleteraVisible(true);
   };
@@ -746,7 +822,10 @@ export default function HomeScreen() {
     const color = nuevaBilleteraColor.trim();
 
     if (!nombre) {
-      mostrarAlerta("Nombre incompleto", "Ingresa un nombre para la billetera.");
+      mostrarAlerta(
+        "Nombre incompleto",
+        "Ingresa un nombre para la billetera.",
+      );
       return;
     }
 
@@ -770,7 +849,7 @@ export default function HomeScreen() {
       setBilleteraSeleccionada(null);
       setNuevaBilleteraNombre("");
       setNuevaBilleteraEmoji("👛");
-      setNuevaBilleteraColor("");
+      setNuevaBilleteraColor(tema.primario);
       await obtenerBilleteras();
       return;
     }
@@ -794,7 +873,7 @@ export default function HomeScreen() {
     setModalBilleteraVisible(false);
     setNuevaBilleteraNombre("");
     setNuevaBilleteraEmoji("👛");
-    setNuevaBilleteraColor("");
+    setNuevaBilleteraColor(tema.primario);
     if (data?.id != null) {
       cambiarBilleteraActiva(Number(data.id));
     }
@@ -821,7 +900,10 @@ export default function HomeScreen() {
       .single();
 
     if (errorInsert) {
-      mostrarAlerta("Error", "No se pudo transferir el dinero a transacciones.");
+      mostrarAlerta(
+        "Error",
+        "No se pudo transferir el dinero a transacciones.",
+      );
       return;
     }
 
@@ -1389,7 +1471,11 @@ export default function HomeScreen() {
       <View
         style={[
           styles.container,
-          { backgroundColor: tema.fondoApp, justifyContent: "center" },
+          {
+            backgroundColor: tema.fondoApp,
+            justifyContent: "center",
+            paddingTop: insets.top,
+          },
         ]}
       >
         <Text style={{ color: tema.textoPrincipal, textAlign: "center" }}>
@@ -1411,33 +1497,49 @@ export default function HomeScreen() {
   // Si hay sesión activa, mostrar la pantalla principal de la app
   return (
     <View style={[styles.container, { backgroundColor: tema.fondoApp }]}>
-      <StatusBar
-        barStyle={temaActual === "light" ? "dark-content" : "light-content"}
-      />
-      <View style={styles.appHeader}>
-        <View style={styles.appBrand}>
-          <Image
-            source={
-              tema.nombre === "Clean Light"
-                ? require("./Assets/icon-black.png")
-                : require("./Assets/icon-white.png")
-            }
-            style={{ width: 38, height: 38, resizeMode: "contain" }}
-          />
+      <View
+        style={[
+          styles.topHeaderBackground,
+          {
+            backgroundColor: tema.headerBg,
+            borderBottomColor: tema.bordeColor,
+            paddingTop: insets.top,
+          },
+        ]}
+      >
+        <StatusBar
+          barStyle={temaActual === "light" ? "dark-content" : "light-content"}
+        />
+        <View style={styles.appHeader}>
+          <View style={styles.appBrand}>
+            <Image
+              source={
+                tema.nombre === "Clean Light"
+                  ? require("./Assets/icon-black.png")
+                  : require("./Assets/icon-white.png")
+              }
+              style={{ width: 38, height: 38, resizeMode: "contain" }}
+            />
+          </View>
+          <View ref={objetivoPerfilRef} collapsable={false}>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPressIn={darFeedbackSeleccion}
+              style={[
+                styles.profileButton,
+                {
+                  backgroundColor: tema.cardBg,
+                  borderColor: tema.bordeColor,
+                },
+              ]}
+              onPress={() => setModalPerfilVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Abrir menú de perfil"
+            >
+              <Text style={styles.profileButtonText}>👤</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-        <TouchableOpacity
-          activeOpacity={0.75}
-          onPressIn={darFeedbackSeleccion}
-          style={[
-            styles.profileButton,
-            { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
-          ]}
-          onPress={() => setModalPerfilVisible(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Abrir menú de perfil"
-        >
-          <Text style={styles.profileButtonText}>👤</Text>
-        </TouchableOpacity>
       </View>
 
       {/* SECCIÓN 1: HOME (CUENTAS) */}
@@ -1445,11 +1547,13 @@ export default function HomeScreen() {
         <Animated.View
           style={[
             styles.tabContent,
-            { paddingBottom: 5 },
+            { paddingTop: 16, paddingBottom: 5 },
             estiloTransicionPestana,
           ]}
         >
           <View
+            ref={objetivoBalanceRef}
+            collapsable={false}
             style={[
               styles.header,
               {
@@ -1483,105 +1587,113 @@ export default function HomeScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: 120 }}
           >
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.billeterasChips}
-            >
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPressIn={darFeedbackSeleccion}
-                style={[
-                  styles.billeteraChip,
-                  {
-                    backgroundColor:
-                      billeteraActivaId === null ? tema.primario : tema.cardBg,
-                    borderColor:
-                      billeteraActivaId === null
-                        ? tema.primario
-                        : tema.bordeColor,
-                  },
-                ]}
-                onPress={() => cambiarBilleteraActiva(null)}
+            <View ref={objetivoBilleterasRef} collapsable={false}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.billeterasChips}
               >
-                <Text
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPressIn={darFeedbackSeleccion}
                   style={[
-                    styles.billeteraChipText,
+                    styles.billeteraChip,
                     {
-                      color:
+                      backgroundColor:
                         billeteraActivaId === null
-                          ? tema.textoSobrePrimario
-                          : tema.textoPrincipal,
+                          ? tema.primario
+                          : tema.cardBg,
+                      borderColor:
+                        billeteraActivaId === null
+                          ? tema.primario
+                          : tema.bordeColor,
                     },
                   ]}
+                  onPress={() => cambiarBilleteraActiva(null)}
                 >
-                  🌐 Todo
-                </Text>
-              </TouchableOpacity>
-              {billeteras.map((billetera) => {
-                const billeteraId = Number(billetera.id);
-                const activa = billeteraActivaId === billeteraId;
-                const colorBilletera = billetera.color || tema.primario;
-
-                return (
-                  <TouchableOpacity
-                    activeOpacity={0.75}
-                    onPressIn={darFeedbackSeleccion}
-                    key={String(billetera.id)}
+                  <Text
                     style={[
-                      styles.billeteraChip,
+                      styles.billeteraChipText,
                       {
-                        backgroundColor: activa ? colorBilletera : tema.cardBg,
-                        borderColor: activa ? colorBilletera : tema.bordeColor,
-                      },
-                    ]}
-                    onPress={() => cambiarBilleteraActiva(billeteraId)}
-                    delayLongPress={1500}
-                    onLongPress={() => {
-                      darFeedbackImpactoMedio();
-                      abrirOpcionesBilletera(billetera);
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.billeteraChipText,
-                        {
-                          color: activa
+                        color:
+                          billeteraActivaId === null
                             ? tema.textoSobrePrimario
                             : tema.textoPrincipal,
+                      },
+                    ]}
+                  >
+                    🌐 Todo
+                  </Text>
+                </TouchableOpacity>
+                {billeteras.map((billetera) => {
+                  const billeteraId = Number(billetera.id);
+                  const activa = billeteraActivaId === billeteraId;
+                  const colorBilletera = billetera.color || tema.primario;
+
+                  return (
+                    <TouchableOpacity
+                      activeOpacity={0.75}
+                      onPressIn={darFeedbackSeleccion}
+                      key={String(billetera.id)}
+                      style={[
+                        styles.billeteraChip,
+                        {
+                          backgroundColor: activa
+                            ? colorBilletera
+                            : tema.cardBg,
+                          borderColor: activa
+                            ? colorBilletera
+                            : tema.bordeColor,
                         },
                       ]}
+                      onPress={() => cambiarBilleteraActiva(billeteraId)}
+                      delayLongPress={1500}
+                      onLongPress={() => {
+                        darFeedbackImpactoMedio();
+                        abrirOpcionesBilletera(billetera);
+                      }}
                     >
-                      {billetera.emoji || "👛"} {billetera.nombre}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPressIn={darFeedbackSeleccion}
-                style={[
-                  styles.billeteraChip,
-                  {
-                    backgroundColor: tema.inputBg,
-                    borderColor: tema.bordeColor,
-                  },
-                ]}
-                onPress={() => {
-                  setBilleteraSeleccionada(null);
-                  setNuevaBilleteraNombre("");
-                  setNuevaBilleteraEmoji("👛");
-                  setNuevaBilleteraColor("");
-                  setModalBilleteraVisible(true);
-                }}
-              >
-                <Text
-                  style={[styles.billeteraChipText, { color: tema.primario }]}
+                      <Text
+                        style={[
+                          styles.billeteraChipText,
+                          {
+                            color: activa
+                              ? tema.textoSobrePrimario
+                              : tema.textoPrincipal,
+                          },
+                        ]}
+                      >
+                        {billetera.emoji || "👛"} {billetera.nombre}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPressIn={darFeedbackSeleccion}
+                  style={[
+                    styles.billeteraChip,
+                    {
+                      backgroundColor: tema.inputBg,
+                      borderColor: tema.bordeColor,
+                    },
+                  ]}
+                  onPress={() => {
+                    setBilleteraSeleccionada(null);
+                    setNuevaBilleteraNombre("");
+                    setNuevaBilleteraEmoji("👛");
+                    setNuevaBilleteraColor(tema.primario);
+                    setModalBilleteraVisible(true);
+                  }}
                 >
-                  + Nueva
-                </Text>
-              </TouchableOpacity>
-            </ScrollView>
+                  <Text
+                    style={[styles.billeteraChipText, { color: tema.primario }]}
+                  >
+                    + Nueva
+                  </Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
             <View style={styles.listContainer}>
               <View style={styles.listHeaderRow}>
                 <View style={{ flex: 1, minWidth: 0 }}>
@@ -1615,7 +1727,11 @@ export default function HomeScreen() {
                   )}
                 </View>
 
-                <View style={styles.calendarButtonsRow}>
+                <View
+                  ref={objetivoBuscarRef}
+                  collapsable={false}
+                  style={styles.calendarButtonsRow}
+                >
                   <TouchableOpacity
                     activeOpacity={0.75}
                     onPressIn={darFeedbackSeleccion}
@@ -1901,7 +2017,11 @@ export default function HomeScreen() {
       {/* 📊 TAB 1: RESUMEN Y ESTADÍSTICAS */}
       <Animated.View
         style={[
-          { flex: 1, display: tabActiva === 1 ? "flex" : "none" },
+          {
+            flex: 1,
+            display: tabActiva === 1 ? "flex" : "none",
+            paddingTop: 16,
+          },
           estiloTransicionPestana,
         ]}
       >
@@ -1915,7 +2035,11 @@ export default function HomeScreen() {
       {/* SECCIÓN 3: AHORROS */}
       {tabActiva === 2 && (
         <Animated.ScrollView
-          style={[styles.tabContent, estiloTransicionPestana]}
+          style={[
+            styles.tabContent,
+            { paddingTop: 16 },
+            estiloTransicionPestana,
+          ]}
           showsVerticalScrollIndicator={false}
         >
           {/* Cabecera superior con título de finalidad y botón de 3 puntitos */}
@@ -2182,6 +2306,7 @@ export default function HomeScreen() {
                   placeholderTextColor={tema.textoSecundario}
                   value={concepto}
                   onChangeText={setConcepto}
+                  maxLength={35}
                 />
                 <TextInput
                   style={[
@@ -2197,6 +2322,7 @@ export default function HomeScreen() {
                   keyboardType="decimal-pad"
                   value={monto}
                   onChangeText={setMonto}
+                  maxLength={10}
                 />
 
                 <Text
@@ -2379,6 +2505,7 @@ export default function HomeScreen() {
                   keyboardType="decimal-pad"
                   value={monto}
                   onChangeText={setMonto}
+                  maxLength={10}
                 />
                 <TouchableOpacity
                   activeOpacity={0.75}
@@ -2403,7 +2530,10 @@ export default function HomeScreen() {
             <TouchableOpacity
               activeOpacity={0.75}
               onPressIn={darFeedbackSeleccion}
-              style={styles.cerrarGloboBtn}
+              style={[
+                styles.cerrarGloboBtn,
+                { backgroundColor: tema.botonCancelarBg },
+              ]}
               onPress={() => setModalMasVisible(false)}
             >
               <Text style={styles.cerrarGloboText}>Cancelar</Text>
@@ -2515,7 +2645,10 @@ export default function HomeScreen() {
             <TouchableOpacity
               activeOpacity={0.75}
               onPressIn={darFeedbackSeleccion}
-              style={[styles.cerrarGloboBtn, { width: "100%" }]}
+              style={[
+                styles.cerrarGloboBtn,
+                { width: "100%", backgroundColor: tema.botonCancelarBg },
+              ]}
               onPress={() => setModalOpcionesAhorroVisible(false)}
             >
               <Text style={styles.cerrarGloboText}>Cancelar</Text>
@@ -2571,6 +2704,7 @@ export default function HomeScreen() {
               keyboardType="decimal-pad"
               value={nuevaMetaInput}
               onChangeText={setNuevaMetaInput}
+              maxLength={20}
             />
             <TextInput
               style={[
@@ -2615,19 +2749,21 @@ export default function HomeScreen() {
                 setNuevoComentarioMetaInput("");
               }}
             >
-              <Text
-                style={[
-                  styles.cerrarModalText,
-                  { color: tema.textoSobrePrimario },
-                ]}
-              >
+              <Text style={[styles.cerrarModalText, { color: "#FFFFFF" }]}>
                 Guardar Meta
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
               activeOpacity={0.75}
               onPressIn={darFeedbackSeleccion}
-              style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
+              style={[
+                styles.cerrarGloboBtn,
+                {
+                  width: "100%",
+                  marginTop: 10,
+                  backgroundColor: tema.botonCancelarBg,
+                },
+              ]}
               onPress={() => {
                 setModalMetaVisible(false);
                 setNuevaMetaInput("");
@@ -2740,7 +2876,10 @@ export default function HomeScreen() {
                   <TouchableOpacity
                     activeOpacity={0.75}
                     onPressIn={darFeedbackSeleccion}
-                    style={[styles.button, { backgroundColor: "#475569" }]}
+                    style={[
+                      styles.button,
+                      { backgroundColor: tema.botonCancelarBg },
+                    ]}
                     onPress={() => {
                       setModalExtraerVisible(false);
                       setMetaParaExtraer(null);
@@ -2816,7 +2955,7 @@ export default function HomeScreen() {
                 style={[
                   styles.cerrarModalBtn,
                   {
-                    backgroundColor: tema.primario,
+                    backgroundColor: tema.botonCancelarBg,
                     marginTop: 15,
                     width: "100%",
                     alignItems: "center",
@@ -2893,7 +3032,9 @@ export default function HomeScreen() {
               ]}
               onPress={() => {
                 setModalPerfilVisible(false);
+                setTabActiva(0);
                 setPasoTutorial(0);
+                setObjetivoTour(null);
                 setModalTutorialVisible(true);
               }}
             >
@@ -2923,144 +3064,18 @@ export default function HomeScreen() {
             <TouchableOpacity
               activeOpacity={0.75}
               onPressIn={darFeedbackSeleccion}
-              style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
+              style={[
+                styles.cerrarGloboBtn,
+                {
+                  width: "100%",
+                  marginTop: 10,
+                  backgroundColor: tema.botonCancelarBg,
+                },
+              ]}
               onPress={() => setModalPerfilVisible(false)}
             >
               <Text style={styles.cerrarGloboText}>Cancelar</Text>
             </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
-        animationType="fade"
-        transparent
-        visible={modalTutorialVisible}
-        onRequestClose={() => void finalizarTutorial()}
-      >
-        <View style={styles.tutorialOverlay}>
-          <View
-            style={[
-              styles.tutorialCard,
-              { backgroundColor: tema.cardBg, borderColor: tema.bordeColor },
-            ]}
-          >
-            <View style={styles.tutorialTopRow}>
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPressIn={darFeedbackSeleccion}
-                onPress={() => void finalizarTutorial()}
-                accessibilityRole="button"
-                accessibilityLabel="Saltar guía rápida"
-              >
-                <Text
-                  style={[
-                    styles.tutorialSkipText,
-                    { color: tema.textoSecundario },
-                  ]}
-                >
-                  Saltar
-                </Text>
-              </TouchableOpacity>
-            </View>
-            {pasoTutorial === 0 && (
-              <Image
-                source={
-                  tema.nombre === "Clean Light"
-                    ? require("./Assets/icon-black.png")
-                    : require("./Assets/icon-white.png")
-                }
-                style={styles.tutorialLogo}
-              />
-            )}
-            <Text
-              style={[
-                styles.tutorialTitle,
-                { color: tema.textoPrincipal },
-              ]}
-            >
-              {PASOS_TUTORIAL[pasoTutorial].titulo}
-            </Text>
-            <Text
-              style={[
-                styles.tutorialDescription,
-                { color: tema.textoSecundario },
-              ]}
-            >
-              {PASOS_TUTORIAL[pasoTutorial].texto}
-            </Text>
-            <View style={styles.tutorialProgress}>
-              {PASOS_TUTORIAL.map((_, index) => (
-                <View
-                  key={index}
-                  style={[
-                    styles.tutorialDot,
-                    {
-                      backgroundColor:
-                        index === pasoTutorial
-                          ? tema.primario
-                          : tema.bordeColor,
-                    },
-                  ]}
-                />
-              ))}
-            </View>
-            <View style={styles.tutorialNavigation}>
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPressIn={darFeedbackSeleccion}
-                disabled={pasoTutorial === 0}
-                style={[
-                  styles.tutorialButton,
-                  styles.tutorialBackButton,
-                  {
-                    backgroundColor: tema.inputBg,
-                    borderColor: tema.bordeColor,
-                    opacity: pasoTutorial === 0 ? 0.5 : 1,
-                  },
-                ]}
-                onPress={() =>
-                  setPasoTutorial((paso) => Math.max(paso - 1, 0))
-                }
-              >
-                <Text
-                  style={[
-                    styles.tutorialButtonText,
-                    { color: tema.textoPrincipal },
-                  ]}
-                >
-                  Atrás
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPressIn={darFeedbackSeleccion}
-                style={[
-                  styles.tutorialButton,
-                  { backgroundColor: tema.primario },
-                ]}
-                onPress={() => {
-                  if (pasoTutorial === PASOS_TUTORIAL.length - 1) {
-                    void finalizarTutorial();
-                  } else {
-                    setPasoTutorial((paso) =>
-                      Math.min(paso + 1, PASOS_TUTORIAL.length - 1),
-                    );
-                  }
-                }}
-              >
-                <Text
-                  style={[
-                    styles.tutorialButtonText,
-                    { color: tema.textoSobrePrimario },
-                  ]}
-                >
-                  {pasoTutorial === PASOS_TUTORIAL.length - 1
-                    ? "¡Empezar!"
-                    : "Siguiente"}
-                </Text>
-              </TouchableOpacity>
-            </View>
           </View>
         </View>
       </Modal>
@@ -3134,7 +3149,14 @@ export default function HomeScreen() {
             <TouchableOpacity
               activeOpacity={0.75}
               onPressIn={darFeedbackSeleccion}
-              style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
+              style={[
+                styles.cerrarGloboBtn,
+                {
+                  width: "100%",
+                  marginTop: 10,
+                  backgroundColor: tema.botonCancelarBg,
+                },
+              ]}
               onPress={() => {
                 setModalOpcionesBilleteraVisible(false);
                 setBilleteraSeleccionada(null);
@@ -3176,7 +3198,7 @@ export default function HomeScreen() {
               placeholderTextColor={tema.textoSecundario}
               value={nuevaBilleteraNombre}
               onChangeText={setNuevaBilleteraNombre}
-              maxLength={40}
+              maxLength={15}
             />
             <TextInput
               style={[
@@ -3192,24 +3214,15 @@ export default function HomeScreen() {
               placeholderTextColor={tema.textoSecundario}
               value={nuevaBilleteraEmoji}
               onChangeText={setNuevaBilleteraEmoji}
-              maxLength={8}
+              maxLength={2}
             />
-            <TextInput
-              style={[
-                styles.input,
-                { color: tema.textoPrincipal },
-                {
-                  backgroundColor: tema.inputBg,
-                  borderColor: tema.bordeColor,
-                  width: "100%",
-                },
-              ]}
-              placeholder={`Color opcional (ej. ${tema.primario})`}
-              placeholderTextColor={tema.textoSecundario}
-              value={nuevaBilleteraColor}
-              onChangeText={setNuevaBilleteraColor}
-              autoCapitalize="none"
-              maxLength={7}
+            <WalletColorPicker
+              key={`${modalBilleteraVisible}-${billeteraSeleccionada?.id ?? "new"}`}
+              color={nuevaBilleteraColor || tema.primario}
+              onChange={setNuevaBilleteraColor}
+              textoPrincipal={tema.textoPrincipal}
+              textoSecundario={tema.textoSecundario}
+              bordeColor={tema.bordeColor}
             />
             <TouchableOpacity
               activeOpacity={0.75}
@@ -3236,13 +3249,20 @@ export default function HomeScreen() {
             <TouchableOpacity
               activeOpacity={0.75}
               onPressIn={darFeedbackSeleccion}
-              style={[styles.cerrarGloboBtn, { width: "100%", marginTop: 10 }]}
+              style={[
+                styles.cerrarGloboBtn,
+                {
+                  width: "100%",
+                  marginTop: 10,
+                  backgroundColor: tema.botonCancelarBg,
+                },
+              ]}
               onPress={() => {
                 setModalBilleteraVisible(false);
                 setBilleteraSeleccionada(null);
                 setNuevaBilleteraNombre("");
                 setNuevaBilleteraEmoji("👛");
-                setNuevaBilleteraColor("");
+                setNuevaBilleteraColor(tema.primario);
               }}
             >
               <Text style={styles.cerrarGloboText}>Cancelar</Text>
@@ -3494,6 +3514,7 @@ export default function HomeScreen() {
                     setFiltroMontoMin(montoMinimo);
                   }}
                   keyboardType="decimal-pad"
+                  maxLength={10}
                 />
                 <TextInput
                   style={[
@@ -3513,6 +3534,7 @@ export default function HomeScreen() {
                     setFiltroMontoMax(montoMaximo);
                   }}
                   keyboardType="decimal-pad"
+                  maxLength={10}
                 />
               </View>
             </ScrollView>
@@ -3529,12 +3551,7 @@ export default function HomeScreen() {
                 setModalFiltrosVisible(false);
               }}
             >
-              <Text
-                style={[
-                  styles.buttonTextLight,
-                  { color: tema.textoSobrePrimario },
-                ]}
-              >
+              <Text style={[styles.buttonTextLight, { color: "#FFFFFF" }]}>
                 Aplicar
               </Text>
             </TouchableOpacity>
@@ -3580,16 +3597,12 @@ export default function HomeScreen() {
                     width: "auto",
                     marginTop: 0,
                     marginLeft: 6,
+                    backgroundColor: tema.botonCancelarBg,
                   },
                 ]}
                 onPress={() => setModalFiltrosVisible(false)}
               >
-                <Text
-                  style={[
-                    styles.cerrarGloboText,
-                    { color: tema.textoPrincipal },
-                  ]}
-                >
+                <Text style={[styles.cerrarGloboText, { color: "#FFFFFF" }]}>
                   Cerrar
                 </Text>
               </TouchableOpacity>
@@ -3623,7 +3636,9 @@ export default function HomeScreen() {
                   key={t}
                   style={styles.circuloRowItem}
                   onPress={() => {
+                    temaSeleccionadoManualmenteRef.current = true;
                     setTemaActual(t);
+                    setTemaInicializado(true);
                     setModalColoresVisible(false);
                   }}
                 >
@@ -3664,16 +3679,11 @@ export default function HomeScreen() {
               onPressIn={darFeedbackSeleccion}
               style={[
                 styles.cerrarModalBtn,
-                { backgroundColor: tema.primario },
+                { backgroundColor: tema.botonCancelarBg },
               ]}
               onPress={() => setModalColoresVisible(false)}
             >
-              <Text
-                style={[
-                  styles.cerrarModalText,
-                  { color: tema.textoSobrePrimario },
-                ]}
-              >
+              <Text style={[styles.cerrarModalText, { color: "#FFFFFF" }]}>
                 Cerrar
               </Text>
             </TouchableOpacity>
@@ -3755,74 +3765,94 @@ export default function HomeScreen() {
           />
         </TouchableOpacity>
 
-        <TouchableOpacity
-          activeOpacity={0.75}
-          onPressIn={darFeedbackSeleccion}
-          style={[
-            styles.tabBoton,
-            tabActiva === 1 && { backgroundColor: tema.inputBg },
-          ]}
-          onPress={() => cambiarPestana(1)}
-          accessibilityRole="button"
-          accessibilityState={{ selected: tabActiva === 1 }}
-        >
-          <Text style={styles.tabIcono}>📊</Text>
-          <Text
+        <View ref={objetivoResumenRef} collapsable={false} style={{ flex: 1 }}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPressIn={darFeedbackSeleccion}
             style={[
-              styles.tabTexto,
-              {
-                color: tabActiva === 1 ? tema.primario : tema.textoSecundario,
-                fontWeight: tabActiva === 1 ? "700" : "500",
-              },
+              styles.tabBoton,
+              tabActiva === 1 && { backgroundColor: tema.inputBg },
             ]}
+            onPress={() => cambiarPestana(1)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tabActiva === 1 }}
           >
-            Resumen
-          </Text>
-          <View
-            style={[
-              styles.tabIndicador,
-              {
-                backgroundColor:
-                  tabActiva === 1 ? tema.primario : "transparent",
-              },
-            ]}
-          />
-        </TouchableOpacity>
+            <Text style={styles.tabIcono}>📊</Text>
+            <Text
+              style={[
+                styles.tabTexto,
+                {
+                  color: tabActiva === 1 ? tema.primario : tema.textoSecundario,
+                  fontWeight: tabActiva === 1 ? "700" : "500",
+                },
+              ]}
+            >
+              Resumen
+            </Text>
+            <View
+              style={[
+                styles.tabIndicador,
+                {
+                  backgroundColor:
+                    tabActiva === 1 ? tema.primario : "transparent",
+                },
+              ]}
+            />
+          </TouchableOpacity>
+        </View>
 
-        <TouchableOpacity
-          activeOpacity={0.75}
-          onPressIn={darFeedbackSeleccion}
-          style={[
-            styles.tabBoton,
-            tabActiva === 2 && { backgroundColor: tema.inputBg },
-          ]}
-          onPress={() => cambiarPestana(2)}
-          accessibilityRole="button"
-          accessibilityState={{ selected: tabActiva === 2 }}
-        >
-          <Text style={styles.tabIcono}>🐷</Text>
-          <Text
+        <View ref={objetivoAhorrosRef} collapsable={false} style={{ flex: 1 }}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPressIn={darFeedbackSeleccion}
             style={[
-              styles.tabTexto,
-              {
-                color: tabActiva === 2 ? tema.primario : tema.textoSecundario,
-                fontWeight: tabActiva === 2 ? "700" : "500",
-              },
+              styles.tabBoton,
+              tabActiva === 2 && { backgroundColor: tema.inputBg },
             ]}
+            onPress={() => cambiarPestana(2)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tabActiva === 2 }}
           >
-            Ahorros
-          </Text>
-          <View
-            style={[
-              styles.tabIndicador,
-              {
-                backgroundColor:
-                  tabActiva === 2 ? tema.primario : "transparent",
-              },
-            ]}
-          />
-        </TouchableOpacity>
+            <Text style={styles.tabIcono}>🐷</Text>
+            <Text
+              style={[
+                styles.tabTexto,
+                {
+                  color: tabActiva === 2 ? tema.primario : tema.textoSecundario,
+                  fontWeight: tabActiva === 2 ? "700" : "500",
+                },
+              ]}
+            >
+              Ahorros
+            </Text>
+            <View
+              style={[
+                styles.tabIndicador,
+                {
+                  backgroundColor:
+                    tabActiva === 2 ? tema.primario : "transparent",
+                },
+              ]}
+            />
+          </TouchableOpacity>
+        </View>
       </View>
+      <ProductTour
+        visible={modalTutorialVisible}
+        step={pasoTutorial}
+        target={objetivoTour}
+        tema={tema}
+        onNext={() => {
+          setObjetivoTour(null);
+          setPasoTutorial((paso) => Math.min(paso + 1, 5));
+        }}
+        onBack={() => {
+          setObjetivoTour(null);
+          setPasoTutorial((paso) => Math.max(paso - 1, 0));
+        }}
+        onFinish={() => void finalizarTutorial()}
+        onSkip={() => void finalizarTutorial()}
+      />
       <AlertaTemada
         visible={alertaTemada !== null}
         titulo={alertaTemada?.titulo || ""}
@@ -3898,6 +3928,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 8,
   },
+  topHeaderBackground: {
+    marginHorizontal: -20,
+    paddingHorizontal: 20,
+    borderBottomWidth: 1,
+  },
   appBrand: { flexDirection: "row", alignItems: "center" },
   profileButton: {
     width: 40,
@@ -3927,7 +3962,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
   },
-  container: { flex: 1, paddingHorizontal: 20, paddingTop: 45 },
+  container: { flex: 1, paddingHorizontal: 20 },
   tabContent: { flex: 1, paddingBottom: 80 },
   header: {
     borderRadius: 16,
@@ -4236,83 +4271,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0, 0, 0, 0.6)",
     justifyContent: "center",
     alignItems: "center",
-  },
-  tutorialOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.65)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 22,
-  },
-  tutorialCard: {
-    width: "100%",
-    maxWidth: 420,
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 24,
-    alignItems: "center",
-  },
-  tutorialTopRow: {
-    width: "100%",
-    alignItems: "flex-end",
-    minHeight: 24,
-    marginBottom: 8,
-  },
-  tutorialSkipText: {
-    fontSize: 14,
-    fontWeight: "600",
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-  },
-  tutorialLogo: {
-    width: 64,
-    height: 64,
-    resizeMode: "contain",
-    marginBottom: 14,
-  },
-  tutorialTitle: {
-    fontSize: 21,
-    fontWeight: "700",
-    textAlign: "center",
-    marginBottom: 12,
-  },
-  tutorialDescription: {
-    fontSize: 15,
-    lineHeight: 23,
-    textAlign: "center",
-    marginBottom: 18,
-  },
-  tutorialProgress: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 10,
-    marginBottom: 14,
-  },
-  tutorialDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 999,
-    marginHorizontal: 4,
-  },
-  tutorialNavigation: {
-    width: "100%",
-    flexDirection: "row",
-  },
-  tutorialButton: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tutorialBackButton: {
-    marginRight: 10,
-  },
-  tutorialButtonText: {
-    fontSize: 14,
-    fontWeight: "700",
   },
   tutorialProfileText: {
     fontSize: 14,

@@ -47,6 +47,7 @@ interface TemaResumen {
   inputBg: string;
   bordeColor: string;
   primario: string;
+  botonCancelarBg: string;
   textoPrincipal: string;
   textoSecundario: string;
   textoSobrePrimario: string;
@@ -1181,13 +1182,21 @@ export default function ResumenStats({
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPressIn={darFeedbackSeleccion}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: tema.botonCancelarBg,
+                }}
                 accessibilityLabel="Cerrar filtros avanzados"
                 onPress={() => setFiltrosAbiertos(false)}
               >
                 <Text
                   style={[
                     styles.botonCerrarModal,
-                    { color: tema.textoPrincipal },
+                    { color: "#FFFFFF" },
                   ]}
                 >
                   ×
@@ -1344,13 +1353,16 @@ export default function ResumenStats({
               <TouchableOpacity
                 activeOpacity={0.75}
                 onPressIn={darFeedbackSeleccion}
-                style={[styles.botonModal, { backgroundColor: tema.inputBg }]}
+                style={[
+                  styles.botonModal,
+                  { backgroundColor: tema.botonCancelarBg },
+                ]}
                 onPress={() => setFiltrosAbiertos(false)}
               >
                 <Text
                   style={[
                     styles.textoBotonRestablecer,
-                    { color: tema.textoPrincipal },
+                    { color: "#FFFFFF" },
                   ]}
                 >
                   Cerrar

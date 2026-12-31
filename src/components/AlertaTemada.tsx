@@ -24,6 +24,7 @@ interface TemaAlerta {
   textoPrincipal: string;
   textoSecundario: string;
   primario: string;
+  botonCancelarBg: string;
   textoSobrePrimario: string;
 }
 
@@ -92,12 +93,12 @@ export default function AlertaTemada({
                     styles.boton,
                     {
                       backgroundColor: esCancelar
-                        ? tema.inputBg
+                        ? tema.botonCancelarBg
                         : esDestructivo
                           ? "#EF4444"
                           : tema.primario,
                       borderColor: esCancelar
-                        ? tema.bordeColor
+                        ? tema.botonCancelarBg
                         : esDestructivo
                           ? "#EF4444"
                           : tema.primario,
@@ -117,7 +118,7 @@ export default function AlertaTemada({
                       styles.textoBoton,
                       {
                         color: esCancelar
-                          ? tema.textoSecundario
+                          ? "#FFFFFF"
                           : tema.textoSobrePrimario,
                       },
                     ]}
